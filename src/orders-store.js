@@ -53,7 +53,7 @@ function itemsConCambioMedida(order) {
 function pedidoCancelado(o) {
   return !!(o && (o.cancelado || o.shopifyCancelado || /cancelad|reembolsad|rechazad|anulad/i.test(o.estado || "")));
 }
-const PRESERVED_FIELDS = ["colorTag", "observaciones", "notas", "agencia", "pendingManufacture", "needsReview", "inventoryProcessed", "reviewReasons", "reviewAnswers", "cargaId", "cancelado", "paraTenerEnCuenta", "furnitureTracking", "seurTracking", "shopifyFulfilled", "shopifyFulfillmentId", "gestionadoExterno", "vistoSinPagar", "fechaTramitacion", "pagoConfirmadoManual", "grupoEnvio", "agenciaAntesDeGrupo", "agenciaAntesDeFurniture", "motivoFurniture", "noSalioSeur", "lineasCanceladas", "retenido", "tapiceriaEnviada", "enviosSeurInfo", "direccionManual", "direccionOriginal", "recogeCliente", "agenciaAntesDeRecogida", "entregadoCliente", "sinAvisoSeguimiento", "motivoFueraCarga", "cambioMedida", "cambioColor", "suplementoMontana", "emailPenalizacion", "grouponEco", "grouponEcoRespuesta", "alertaPrecio", "servicioQuitado", "tiktokRetenido", "tiktokRevision", "montajeManual"];
+const PRESERVED_FIELDS = ["colorTag", "observaciones", "notas", "agencia", "pendingManufacture", "needsReview", "inventoryProcessed", "reviewReasons", "reviewAnswers", "cargaId", "cancelado", "paraTenerEnCuenta", "furnitureTracking", "seurTracking", "shopifyFulfilled", "shopifyFulfillmentId", "gestionadoExterno", "vistoSinPagar", "fechaTramitacion", "pagoConfirmadoManual", "grupoEnvio", "agenciaAntesDeGrupo", "agenciaAntesDeFurniture", "motivoFurniture", "noSalioSeur", "lineasCanceladas", "retenido", "tapiceriaEnviada", "enviosSeurInfo", "direccionManual", "direccionOriginal", "recogeCliente", "agenciaAntesDeRecogida", "entregadoCliente", "sinAvisoSeguimiento", "motivoFueraCarga", "cambioMedida", "cambioColor", "suplementoMontana", "emailPenalizacion", "grouponEco", "grouponEcoRespuesta", "alertaPrecio", "servicioQuitado", "tiktokRetenido", "tiktokRevision", "montajeManual", "etiquetasHechas"];
 
 // Campos que escribe processInventory al tramitar un pedido. Cuando en esta
 // misma pasada se acaba de tramitar (incoming.inventoryProcessed y el
@@ -1059,10 +1059,13 @@ export class OrdersStore {
     }
 
     if (url.pathname === "/orders/meta" && request.method === "POST") {
-      const { id, colorTag, observaciones, notas, cancelado, paraTenerEnCuenta, needsReview, retenido, tapiceriaEnviada, gestionadoExterno, suplementoMontana, emailPenalizacion, alertaPrecio, servicioQuitado, montajeManual } = await request.json();
+      const { id, colorTag, observaciones, notas, cancelado, paraTenerEnCuenta, needsReview, retenido, tapiceriaEnviada, gestionadoExterno, suplementoMontana, emailPenalizacion, alertaPrecio, servicioQuitado, montajeManual, etiquetasHechas } = await request.json();
       const orders = (await this.state.storage.get("orders")) || {};
       const existing = orders[id];
       if (!existing) return new Response("not found", { status: 404 });
+      // Etiquetas de Furniture ya hechas pero el cliente pide retener
+      // (Jennifer, 2026-11-30, BEZEN12414: casa en obras). { carga, fecha } o null.
+      if (etiquetasHechas !== undefined) existing.etiquetasHechas = etiquetasHechas ? { carga: etiquetasHechas.carga || null, fecha: etiquetasHechas.fecha || new Date().toISOString() } : null;
       if (colorTag !== undefined) existing.colorTag = colorTag || null;
       // Montaje añadido/quitado a mano (Jennifer, 2026-11-11, Carrefour
       // 76758034-A): { valor: true|false, usuario, fecha } o null (= lo que

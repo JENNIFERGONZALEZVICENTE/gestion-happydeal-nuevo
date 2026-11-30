@@ -12581,7 +12581,10 @@ function renderRetenidos(retenidos) {
         + '<button type="button" class="supl-pagado-btn" data-id="' + o.id + '">⛰️ Suplemento pagado</button>'
         + "</td></tr>";
     }
-    const retTxt = (r.hasta ? "Enviar en la carga del " + fechaCortaEs(r.hasta) + " o la siguiente" : "Sin fecha: a falta de luz verde del cliente")
+    const etiq = o.etiquetasHechas
+      ? '<span class="retenido-toca" style="background:#b45309">🏷 ETIQUETAS YA HECHAS' + (o.etiquetasHechas.carga ? " (carga del " + fechaCortaEs(o.etiquetasHechas.carga) + ")" : "") + ": Furniture ya está informado, NO volver a hacerlas</span><br>"
+      : "";
+    const retTxt = etiq + (r.hasta ? "Enviar en la carga del " + fechaCortaEs(r.hasta) + " o la siguiente" : "Sin fecha: a falta de luz verde del cliente")
       + '<br><span class="' + (listo ? "retenido-listo" : "retenido-falta") + '">' + (listo ? "✓ Todo recibido" : "Falta mercancía") + "</span>"
       + (toca ? '<br><span class="retenido-toca">TOCA EN ESTA CARGA</span>' : "");
     return '<tr' + (o.cancelado ? ' class="fila-cancelada"' : "") + ">" + furnitureRowCells(o)
@@ -12595,7 +12598,8 @@ function renderRetenidos(retenidos) {
     const o = allOrders.find(x => String(x.id) === btn.dataset.id);
     if (!o) return;
     if (todoRecibidoFurniture(o)) {
-      if (!confirm("¿El cliente da luz verde? " + refLabel(o) + " entra ahora en la carga de Furniture.")) return;
+      if (!confirm("¿El cliente da luz verde? " + refLabel(o) + " entra ahora en la carga de Furniture."
+        + (o.etiquetasHechas ? "\\n\\n⚠ Sus etiquetas de Furniture YA ESTÁN HECHAS" + (o.etiquetasHechas.carga ? " (carga del " + fechaCortaEs(o.etiquetasHechas.carga) + ")" : "") + ": no las vuelvas a hacer, avisa a Furniture del nuevo día." : ""))) return;
       await guardarRetencion([o.id], null);
       await anadirPedidosACarga([o.id]);
     } else {
