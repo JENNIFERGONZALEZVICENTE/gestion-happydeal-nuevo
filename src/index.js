@@ -2114,6 +2114,7 @@ ${ventas ? "<script>window.MODO_VENTAS = true;</script>" : ""}
   .valdemoro-tag { display: inline-block; background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; font-weight: 700; font-size: 11px; padding: 1px 6px; border-radius: 4px; margin-left: 4px; }
   .ref-duplicada { display: inline-block; background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; font-weight: 700; font-size: 11px; padding: 1px 6px; border-radius: 4px; margin-left: 4px; }
   .retenido-falta { color: #b45309; font-weight: 600; }
+  textarea.notas-input { field-sizing: content; min-width: 200px; max-width: 340px; min-height: 2.6em; resize: vertical; font: inherit; font-size: 12.5px; line-height: 1.35; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
   .retenido-toca { background: #15803d; color: #fff; font-weight: 700; padding: 1px 6px; border-radius: 4px; }
   @media (prefers-color-scheme: dark) {
     .carga-abierta-box.retenidos-box { background: #2e1065; border-color: #7c3aed; }
@@ -5108,7 +5109,7 @@ function render(orders) {
       <td>\${agenciaBadge(o)}</td>
       <td>\${trackingCell(o)}</td>
       <td class="price">\${o.price} \${o.currency || ""}\${(o.platform === "Shopify" || !o.platform) && margenDesdePedido(o) ? '<div class="margen-pedido" data-margen-id="' + escapeAttr(String(o.id)) + '"></div>' : ""}</td>
-      <td><input type="text" class="notas-input" data-id="\${o.id}" value="\${escapeAttr(o.notas)}" placeholder="Notas..."></td>
+      <td><textarea class="notas-input" data-id="\${o.id}" rows="2" placeholder="Notas...">\${escapeAttr(o.notas)}</textarea></td>
     \`;
     if (!access) return \`<tr\${o.cancelado ? ' class="fila-cancelada"' : ""}>\${baseCells}</tr>\`;
 
@@ -11919,7 +11920,7 @@ function furnitureRowCells(o) {
     <td>\${productoGrupo}</td>
     <td class="services">\${serviciosGrupo}\${montajeCell(o)}</td>
     <td class="furniture-items-cell">\${itemsHtml + enviadosHtml || "<em>Sin artículos</em>"}</td>
-    <td><input type="text" class="notas-input" data-id="\${o.id}" value="\${escapeAttr(o.notas)}" placeholder="Notas..."></td>
+    <td><textarea class="notas-input" data-id="\${o.id}" rows="2" placeholder="Notas...">\${escapeAttr(o.notas)}</textarea></td>
   \`;
 }
 
@@ -11988,7 +11989,7 @@ function reposicionRowCells(b, grupo) {
         + reservaEnvioAparteHtml(x, items)
         + '<button type="button" class="envio-aparte-btn" data-envio-aparte="' + escapeAttr(x.id) + '" data-aparte="0" title="Volver a juntarlo con el resto de su pedido">Juntar con el pedido</button>').join("")}
     </td>
-    <td><input type="text" class="notas-input" data-id="\${o.id}" value="\${escapeAttr(o.notas)}" placeholder="Notas..."></td>
+    <td><textarea class="notas-input" data-id="\${o.id}" rows="2" placeholder="Notas...">\${escapeAttr(o.notas)}</textarea></td>
   \`;
   }
   return \`
@@ -12007,7 +12008,7 @@ function reposicionRowCells(b, grupo) {
         ? '<div class="reposicion-tag" style="background:#fee2e2;color:#991b1b">RECOGIDA: ' + (b.recogidaDestino === "desechar" ? "desechar" : "vuelve a instalaciones") + '</div>'
         : '<div class="reposicion-tag">SIN recogida</div>') : ""}
     </td>
-    <td><input type="text" class="notas-input" data-id="\${o.id}" value="\${escapeAttr(o.notas)}" placeholder="Notas..."></td>
+    <td><textarea class="notas-input" data-id="\${o.id}" rows="2" placeholder="Notas...">\${escapeAttr(o.notas)}</textarea></td>
   \`;
 }
 
@@ -13554,7 +13555,7 @@ function renderMarketplace(platformId) {
       <td\${o.skuMatched ? "" : ' style="color:#991b1b;font-weight:600"'}>\${o.sku || ""}\${o.skuMatched ? "" : " ⚠"}</td>
       <td>\${o.price || ""}</td>
       <td>\${trackingCell(o)}</td>
-      <td><input type="text" class="notas-input" data-id="\${o.id}" value="\${escapeAttr(o.notas)}" placeholder="Notas..."></td>
+      <td><textarea class="notas-input" data-id="\${o.id}" rows="2" placeholder="Notas...">\${escapeAttr(o.notas)}</textarea></td>
     </tr>
   \`).join("");
   document.querySelectorAll("#" + platformId + "-table .notas-input").forEach(inp => {
