@@ -19244,16 +19244,24 @@ async function buildSeurExport(env, cargaId, opts = {}) {
   }
 
   const canceladosEnCarga = new Set();
+  // Cuarentena dentro de una carga (Jennifer, 2026-11-30, MDM 10002375871-A:
+  // cambio de medida pendiente de que pague la diferencia): sigue en la carga
+  // para no perderlo, pero NO sale en el fichero hasta quitar la cuarentena.
+  const cuarentenaEnCarga = [];
   for (const o of orders) {
     if (o.agencia !== "SEUR" || o.cargaId !== carga.id) continue;
     if (pedidoCanceladoSrv(o)) { canceladosEnCarga.add(o.id); continue; }
     for (const b of backorders) {
-      if (b.orderId === o.id && (b.estado === "cubierto" || (servido(b) && !b.cargaId))) agregarItem(o.id, b);
+      if (b.orderId === o.id && (b.estado === "cubierto" || (servido(b) && !b.cargaId))) {
+        if (b.cuarentena) { cuarentenaEnCarga.push({ o, b }); continue; }
+        agregarItem(o.id, b);
+      }
     }
   }
   for (const b of backorders) {
     if ((b.estado === "listo-seur" || servido(b)) && b.cargaId === carga.id) {
       if (pedidoCanceladoSrv(ordersById.get(b.orderId))) { canceladosEnCarga.add(b.orderId); continue; }
+      if (b.cuarentena) { cuarentenaEnCarga.push({ o: ordersById.get(b.orderId), b }); continue; }
       agregarItem(b.orderId, b);
     }
   }
@@ -19262,6 +19270,9 @@ async function buildSeurExport(env, cargaId, opts = {}) {
   const rowOrderIds = []; // orderId de cada fila de rows, mismo orden
   const rowPiezas = []; // piezas (stockModel/talla) de cada fila, para el coste de envío
   const avisos = [];
+  for (const { o, b } of cuarentenaEnCarga) {
+    avisos.push(`⏸ ${o ? referenciaPedido(o) : b.orderId}: EN CUARENTENA (${b.cuarentena.motivo || "sin motivo"}) — NO sale en el fichero. Pregunta a Jennifer antes de quitar la cuarentena.`);
+  }
   for (const id of canceladosEnCarga) {
     const o = ordersById.get(id);
     avisos.push(`${o ? referenciaPedido(o) : id}: el pedido está CANCELADO${o && o.estado ? " (" + o.estado + ")" : ""} y sigue en esta carga — NO sale en el fichero; sácalo de la carga.`);
