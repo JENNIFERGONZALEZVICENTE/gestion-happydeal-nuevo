@@ -7,6 +7,7 @@ import { enviarEmailAlmacen, llamarScriptSeur, enviarReservaAlmacen, bultosPorUn
 import { LOGO_PRESUPUESTO_PNG_BASE64 } from "./presupuesto-logo.js";
 import { PLANTILLA_MATERIAL_SEUR_B64, PLANTILLA_MATERIAL_SEUR_NOMBRE } from "./plantilla-material-seur.js";
 import { paginaPresupuesto, paginaNoDisponible, elegirResena, resenasDeHtml } from "./presupuesto-publico.js";
+import { paginaVacaciones, paginaVacNoDisponible, fechaCorta as fechaVac, VAC_AVISO_PARA, FECHAS_RECORDATORIO_VAC, claveVac, textoRecordatorioVac, textoJustificanteVac } from "./vacaciones.js";
 
 // Interruptor de Fase 2 de cada "marketplace" (Carrefour, Jennifer,
 // 2026-09-17, activado parcialmente 2026-09-19; generalizado el mismo día
@@ -2337,6 +2338,13 @@ ${ventas ? "<script>window.MODO_VENTAS = true;</script>" : ""}
   <ul id="contactos-list">
     <li><a href="#" class="nav-link" data-contactos="lista">📇 Contactos de interés</a></li>
   </ul>
+  <button class="section-title" id="personal-toggle">
+    <span>Personal</span>
+    <span class="chevron">▶</span>
+  </button>
+  <ul id="personal-list">
+    <li><a href="#" class="nav-link" data-vacaciones="1">🏖 Vacaciones y permisos <span id="vac-badge" style="display:none;background:#dc2626;color:#fff;border-radius:10px;padding:0 6px;font-size:11px;margin-left:4px"></span></a></li>
+  </ul>
   <button class="section-title" id="ayuda-toggle">
     <span>Ayuda</span>
     <span class="chevron">▶</span>
@@ -3251,6 +3259,19 @@ ${ventas ? "<script>window.MODO_VENTAS = true;</script>" : ""}
       </div>
     </div>
     <div id="guias-lista"></div>
+  </div>
+</div>
+<div id="view-vacaciones" style="display:none">
+  <div style="padding:1rem 2rem">
+    <div id="vac-pendientes"></div>
+    <h3 style="margin:18px 0 8px">Trabajadores y enlaces</h3>
+    <div style="color:var(--muted);font-size:13px;margin-bottom:8px">Cada enlace es personal y solo sirve para pedir vacaciones: no da acceso a la app. Mándalo por WhatsApp.<br>Recordatorio automático por email a quien le queden días sin pedir: 3 may, 1 jun, 1 jul, 1 sep, 1 oct, 2 nov, 1 dic y 15 dic (a las 9:00).</div>
+    <div id="vac-trabajadores"></div>
+    <div style="margin-top:8px;display:flex;gap:8px;align-items:center"><input type="text" id="vac-nuevo-nombre" placeholder="Nombre de un trabajador nuevo" style="max-width:260px" /><button type="button" id="vac-nuevo-btn" class="secondary">＋ Añadir</button></div>
+    <h3 style="margin:22px 0 8px">Calendario de vacaciones</h3>
+    <div id="vac-calendario"></div>
+    <h3 style="margin:22px 0 8px">Historial de solicitudes</h3>
+    <div id="vac-historial"></div>
   </div>
 </div>
 <div id="view-contactos" style="display:none">
@@ -5774,7 +5795,7 @@ document.getElementById("sync").addEventListener("click", async () => {
   loadOrders();
 });
 
-const ALL_VIEWS = ["view-guias-shopify", "view-contactos","view-shopify", "view-carrefour", "view-maison-du-monde", "view-worten", "view-conforama", "view-conforama-es", "view-leroy-merlin", "view-groupon", "view-placeholder", "view-catalogo", "view-stock", "view-abiertos", "view-stock-tapiceria", "view-pendientes", "view-historial", "view-furniture", "view-historial-cargas", "view-casos-revisar", "view-devoluciones-fabrica", "view-recogidas-furniture", "view-seur", "view-historial-cargas-seur", "view-buscar-logistica", "view-nacex", "view-casos-revisar-seur", "view-devoluciones-seur", "view-reclamaciones-seur", "view-nacex-historico", "view-pendiente-recibir", "view-material-seur", "view-revision-facturas-seur", "view-pesos", "view-historico-rep", "view-tarifas", "view-tarifas-plataformas", "view-tarifas-completos", "view-tarifas-reforman", "view-tarifas-ean","view-precios-bezen", "view-plazos-marketplace", "view-casos", "view-tareas", "view-publicidad", "view-liquidacion", "view-presupuestos", "view-boveda", "view-imagenes"];
+const ALL_VIEWS = ["view-guias-shopify", "view-vacaciones","view-contactos","view-shopify", "view-carrefour", "view-maison-du-monde", "view-worten", "view-conforama", "view-conforama-es", "view-leroy-merlin", "view-groupon", "view-placeholder", "view-catalogo", "view-stock", "view-abiertos", "view-stock-tapiceria", "view-pendientes", "view-historial", "view-furniture", "view-historial-cargas", "view-casos-revisar", "view-devoluciones-fabrica", "view-recogidas-furniture", "view-seur", "view-historial-cargas-seur", "view-buscar-logistica", "view-nacex", "view-casos-revisar-seur", "view-devoluciones-seur", "view-reclamaciones-seur", "view-nacex-historico", "view-pendiente-recibir", "view-material-seur", "view-revision-facturas-seur", "view-pesos", "view-historico-rep", "view-tarifas", "view-tarifas-plataformas", "view-tarifas-completos", "view-tarifas-reforman", "view-tarifas-ean","view-precios-bezen", "view-plazos-marketplace", "view-casos", "view-tareas", "view-publicidad", "view-liquidacion", "view-presupuestos", "view-boveda", "view-imagenes"];
 function hideAllViews() {
   ALL_VIEWS.forEach(id => { document.getElementById(id).style.display = "none"; });
 }
@@ -6444,6 +6465,7 @@ document.querySelectorAll(".nav-link").forEach(a => {
     else if (a.dataset.imagenes) selectImagenes();
     else if (a.dataset.contactos) selectContactos();
     else if (a.dataset.guias) selectGuias();
+    else if (a.dataset.vacaciones) selectVacaciones();
     else if (a.dataset.agenda === "tareas") selectTareas();
     else if (a.dataset.agenda) selectAgenda();
   });
@@ -7251,6 +7273,157 @@ contactosToggle.addEventListener("click", () => {
 });
 
 // ===== Ayuda · Cómo se hace en Shopify (Jennifer, 2026-11-26) =====
+// ===== Personal · Vacaciones (Jennifer, 2026-12-02) =====
+// Los trabajadores piden desde su enlace /vacaciones/<token>; aquí se aprueba.
+let vacDatos = null;
+const personalToggle = document.getElementById("personal-toggle");
+const personalListEl = document.getElementById("personal-list");
+personalToggle.addEventListener("click", () => {
+  personalToggle.classList.toggle("open");
+  personalListEl.classList.toggle("open");
+});
+const vacFc = s => s ? s.slice(8, 10) + "/" + s.slice(5, 7) + "/" + s.slice(0, 4) : "";
+const vacRango = s => s.tipo === "otra" ? "✏️ " + vacFc(s.desde) + (s.horaDesde || s.horaHasta ? " · " + (s.horaDesde || "") + (s.horaHasta ? "–" + s.horaHasta : "") : "") + '<div style="font-size:12px">' + escapeAttr(s.nota || "") + '</div>' : s.tipo === "medico" ?"🩺 " + vacFc(s.desde) + " · " + s.horaDesde + "–" + s.horaHasta + (s.paraQuien === "hijo" ? " (hijo/a)" : "") : vacFc(s.desde) + (s.hasta !== s.desde ? " – " + vacFc(s.hasta) : "");
+// Justificante del médico: entregado (enlace para verlo), falta o fuera de plazo (pasado el día siguiente).
+function vacJust(s) {
+  if (s.tipo !== "medico" || s.estado === "rechazada" || s.estado === "cancelada") return "";
+  if (s.justificante) return '<a href="/api/vacaciones/justificante?id=' + s.id + '" target="_blank" rel="noopener">📎 Ver justificante</a>';
+  const hoy = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Madrid" });
+  const limite = new Date(Date.parse(s.desde + "T12:00:00Z") + 864e5).toISOString().slice(0, 10);
+  return hoy > limite ? '<span style="color:#b91c1c;font-weight:700">⚠ Justificante sin entregar (fuera de plazo)</span>' : '<span style="color:#92400e">⏳ Falta justificante</span>';
+}
+async function selectVacaciones() {
+  document.querySelectorAll(".nav-link").forEach(a => a.classList.toggle("active", !!a.dataset.vacaciones));
+  hideAllViews();
+  document.getElementById("view-title").textContent = "Personal · Vacaciones y permisos";
+  document.getElementById("view-vacaciones").style.display = "block";
+  await vacCargar();
+}
+async function vacCargar() {
+  try { vacDatos = await (await fetch("/api/vacaciones", { cache: "no-store" })).json(); }
+  catch (e) { document.getElementById("vac-pendientes").innerHTML = '<div style="color:#b91c1c">No se pudieron cargar las vacaciones.</div>'; return; }
+  vacPintar();
+}
+async function vacBadge() {
+  try {
+    const d = await (await fetch("/api/vacaciones", { cache: "no-store" })).json();
+    const n = (d.solicitudes || []).filter(s => s.estado === "pendiente").length;
+    const b = document.getElementById("vac-badge");
+    b.textContent = n; b.style.display = n ? "inline" : "none";
+  } catch (e) {}
+}
+function vacPintar() {
+  const d = vacDatos, nom = {};
+  d.trabajadores.forEach(t => { nom[t.id] = t.nombre; });
+  const pend = d.solicitudes.filter(s => s.estado === "pendiente").sort((a, b) => a.creado.localeCompare(b.creado));
+  const b = document.getElementById("vac-badge");
+  b.textContent = pend.length; b.style.display = pend.length ? "inline" : "none";
+  // Coincidencias: mismos días aprobados o pendientes de otra persona.
+  const ocupado = (s) => {
+    const otros = d.solicitudes.filter(x => x.id !== s.id && x.trabajadorId !== s.trabajadorId && (x.estado === "aprobada" || x.estado === "pendiente"));
+    const quien = new Set();
+    otros.forEach(x => { if (x.dias.some(dd => s.dias.includes(dd))) quien.add(nom[x.trabajadorId] + (x.estado === "pendiente" ? " (pendiente)" : "")); });
+    return [...quien];
+  };
+  document.getElementById("vac-pendientes").innerHTML = '<h3 style="margin:0 0 8px">Solicitudes pendientes' + (pend.length ? " (" + pend.length + ")" : "") + '</h3>'
+    + (pend.length ? pend.map(s => {
+      const t = d.trabajadores.find(x => x.id === s.trabajadorId) || {};
+      const coinc = ocupado(s);
+      return '<div style="border:1px solid #fcd34d;background:#fffbeb;border-radius:10px;padding:10px 14px;margin-bottom:10px">'
+        + '<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><div><b>' + escapeAttr(t.nombre || "?") + '</b> · ' + vacRango(s)
+        + (s.tipo === "otra" ? ' · <b>Otro tipo de solicitud</b>' : s.tipo === "medico" ? ' · <b>Asistencia sanitaria</b> ' + vacJust(s) : ' · <b>' + s.dias.length + '</b> día' + (s.dias.length === 1 ? "" : "s")
+        + ' <span style="color:var(--muted);font-size:12px">(le quedarían ' + (t.diasElegir - t.usados) + ' de ' + t.diasElegir + ')</span>') + '</div>'
+        + '<span style="color:var(--muted);font-size:12px">pedida el ' + vacFc(s.creado.slice(0, 10)) + '</span></div>'
+        + (s.nota && s.tipo !== "otra" ? '<div style="font-size:13px;margin-top:4px">💬 ' + escapeAttr(s.nota) + '</div>' : "")
+        + (s.avisos || []).map(a => '<div style="font-size:12px;color:#92400e;margin-top:3px">⚠ ' + escapeAttr(a) + '</div>').join("")
+        + (coinc.length ? '<div style="font-size:12px;color:#b91c1c;margin-top:3px">👥 Coincide con: ' + escapeAttr(coinc.join(", ")) + '</div>' : "")
+        + '<div style="display:flex;gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap"><input type="text" placeholder="Motivo (opcional, lo verá el trabajador)" data-vac-motivo="' + s.id + '" style="flex:1;min-width:200px" />'
+        + '<button type="button" data-vac-resolver="aprobada" data-id="' + s.id + '" style="background:#16a34a">✔ Aprobar</button>'
+        + '<button type="button" data-vac-resolver="rechazada" data-id="' + s.id + '" style="background:#dc2626">✖ Rechazar</button></div></div>';
+    }).join("") : '<div style="color:var(--muted)">No hay solicitudes pendientes.</div>');
+  document.getElementById("vac-trabajadores").innerHTML = '<table class="tabla" style="border-collapse:collapse;width:100%;max-width:980px"><tr style="text-align:left"><th style="padding:6px">Trabajador</th><th style="padding:6px">Días a elegir</th><th style="padding:6px">Pedidos / aprobados</th><th style="padding:6px">Le quedan</th><th style="padding:6px">Enlace</th><th style="padding:6px">Último recordatorio</th><th></th></tr>'
+    + d.trabajadores.map(t => {
+      const link = location.origin + "/vacaciones/" + t.token;
+      return '<tr style="border-top:1px solid #e5e7eb' + (t.activo ? "" : ";opacity:.5") + '"><td style="padding:6px"><b>' + escapeAttr(t.nombre) + '</b>' + (t.activo ? "" : " (enlace anulado)") + '</td>'
+        + '<td style="padding:6px"><input type="number" min="0" max="60" value="' + t.diasElegir + '" data-vac-dias="' + t.id + '" style="width:64px" /></td>'
+        + '<td style="padding:6px">' + t.usados + '</td><td style="padding:6px"><b>' + (t.diasElegir - t.usados) + '</b></td>'
+        + '<td style="padding:6px">' + (t.activo ? '<button type="button" class="secondary" data-vac-copiar="' + escapeAttr(link) + '">📋 Copiar</button> <a class="btn-link" href="https://wa.me/?text=' + encodeURIComponent("Hola " + t.nombre + ", este es tu enlace para pedir las vacaciones de " + d.anio + ": " + link) + '" target="_blank" rel="noopener">WhatsApp</a> <a href="' + escapeAttr(link) + '" target="_blank" rel="noopener" style="font-size:12px">ver</a>' : "") + '</td>'
+        + '<td style="padding:6px;font-size:12px">' + (function () { const l = ((d.avisosEnviados || {})[t.id] || []).slice(-1)[0]; return l ? (l.ok ? "✔ " : "✖ ") + vacFc(l.cuando.slice(0, 10)) + (l.error ? '<div style="color:#b91c1c">' + escapeAttr(l.error) + '</div>' : "") : '<span style="color:var(--muted)">—</span>'; })()
+        + (t.activo ? '<div><button type="button" class="secondary" data-vac-recordar="' + t.id + '" style="font-size:11px;margin-top:3px">✉ Enviar ahora</button></div>' : "") + '</td>'
+        + '<td style="padding:6px;white-space:nowrap"><button type="button" class="secondary" data-vac-nuevo-enlace="' + t.id + '" title="El enlace anterior deja de funcionar">🔄 Enlace nuevo</button> '
+        + '<button type="button" class="secondary" data-vac-activo="' + t.id + '" data-valor="' + (t.activo ? "0" : "1") + '">' + (t.activo ? "Anular enlace" : "Reactivar") + '</button></td></tr>';
+    }).join("") + '</table>';
+  // Calendario: una fila por mes con los días de cada persona.
+  const cal = d.calendario, M = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
+  const colores = ["#2563eb", "#16a34a", "#9333ea", "#0891b2", "#db2777", "#65a30d"];
+  const porDia = {};
+  d.solicitudes.filter(s => s.estado === "aprobada" || s.estado === "pendiente").forEach(s => s.dias.forEach(dd => { (porDia[dd] = porDia[dd] || []).push(s); }));
+  const idx = {}; d.trabajadores.forEach((t, i) => { idx[t.id] = i; });
+  let h = '<div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin-bottom:6px"><span><i style="display:inline-block;width:10px;height:10px;background:#c0392b;border-radius:2px"></i> Festivo</span><span><i style="display:inline-block;width:10px;height:10px;background:#e8a33d;border-radius:2px"></i> Obligatoria</span>'
+    + d.trabajadores.map((t, i) => '<span><i style="display:inline-block;width:10px;height:10px;background:' + colores[i % colores.length] + ';border-radius:2px"></i> ' + escapeAttr(t.nombre) + '</span>').join("") + '<span style="color:var(--muted)">(rayado = pendiente)</span></div><div style="overflow-x:auto"><table style="border-collapse:collapse;font-size:10px;width:auto">';
+  for (let m = 0; m < 12; m++) {
+    const n = new Date(Date.UTC(d.anio, m + 1, 0)).getUTCDate();
+    h += '<tr><td style="padding:2px 6px;font-weight:700">' + M[m] + '</td>';
+    for (let dd = 1; dd <= 31; dd++) {
+      if (dd > n) { h += '<td></td>'; continue; }
+      const s = d.anio + "-" + String(m + 1).padStart(2, "0") + "-" + String(dd).padStart(2, "0");
+      const w = new Date(s + "T12:00:00Z").getUTCDay();
+      let bg = (w === 0 || w === 6) ? "#f1f5f9" : "#fff", col = "#334155", tit = "";
+      if (cal.festivos[s]) { bg = "#c0392b"; col = "#fff"; tit = cal.festivos[s]; }
+      else if (cal.obligatorias.includes(s)) { bg = "#e8a33d"; col = "#fff"; tit = "Vacaciones obligatorias"; }
+      const ss = porDia[s] || [];
+      let marcas = ss.map(x => '<div style="height:4px;margin-top:1px;background:' + colores[idx[x.trabajadorId] % colores.length] + (x.estado === "pendiente" ? ";opacity:.4" : "") + '"></div>').join("");
+      if (ss.length) tit = ss.map(x => nom[x.trabajadorId] + (x.estado === "pendiente" ? " (pendiente)" : "")).join(", ");
+      h += '<td title="' + escapeAttr(tit) + '" style="width:22px;text-align:center;padding:1px;border:1px solid #e5e7eb;background:' + bg + ';color:' + col + '">' + dd + marcas + '</td>';
+    }
+    h += '</tr>';
+  }
+  document.getElementById("vac-calendario").innerHTML = h + '</table></div>';
+  const est = { pendiente: "🟡 Pendiente", aprobada: "🟢 Aprobada", rechazada: "🔴 Rechazada", cancelada: "⚪ Cancelada por el trabajador" };
+  const hist = d.solicitudes.slice().sort((a, b) => b.creado.localeCompare(a.creado));
+  document.getElementById("vac-historial").innerHTML = hist.length ? '<table style="border-collapse:collapse;width:100%;max-width:980px;font-size:13px"><tr style="text-align:left"><th style="padding:5px">Pedida</th><th style="padding:5px">Trabajador</th><th style="padding:5px">Fechas</th><th style="padding:5px">Días</th><th style="padding:5px">Estado</th><th style="padding:5px">Motivo</th><th></th></tr>'
+    + hist.map(s => '<tr style="border-top:1px solid #e5e7eb"><td style="padding:5px">' + vacFc(s.creado.slice(0, 10)) + '</td><td style="padding:5px">' + escapeAttr(nom[s.trabajadorId] || "?") + '</td><td style="padding:5px">' + vacRango(s) + (s.tipo === "medico" ? '<div style="font-size:12px">' + vacJust(s) + '</div>' : "") + '</td><td style="padding:5px">' + (s.tipo === "medico" || s.tipo === "otra" ? "—" : s.dias.length) + '</td><td style="padding:5px">' + est[s.estado]
+      + (s.resuelto && s.estado !== "pendiente" ? '<div style="font-size:11px;color:var(--muted)">' + vacFc(s.resuelto.slice(0, 10)) + (s.resueltoPor ? " · " + escapeAttr(s.resueltoPor) : "") + '</div>' : "") + '</td><td style="padding:5px">' + escapeAttr(s.motivo || "") + '</td>'
+      + '<td style="padding:5px">' + (s.estado === "aprobada" || s.estado === "rechazada" ? '<button type="button" class="secondary" data-vac-resolver="pendiente" data-id="' + s.id + '" style="font-size:11px">Deshacer</button>' : "") + '</td></tr>').join("") + '</table>'
+    : '<div style="color:var(--muted)">Todavía no hay solicitudes.</div>';
+}
+async function vacPost(ruta, datos) {
+  const r = await fetch("/api/vacaciones/" + ruta, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(Object.assign({ usuario: currentUser || null }, datos)) }).then(x => x.json()).catch(() => null);
+  if (!r || !r.ok) { alert((r && r.error) || "No se pudo guardar."); return null; }
+  await vacCargar();
+  return r;
+}
+document.getElementById("view-vacaciones").addEventListener("click", async e => {
+  const el = e.target.closest("button,a");
+  if (!el) return;
+  if (el.dataset.vacResolver) {
+    const m = document.querySelector('[data-vac-motivo="' + el.dataset.id + '"]');
+    el.disabled = true;
+    await vacPost("resolver", { id: el.dataset.id, estado: el.dataset.vacResolver, motivo: m ? m.value : "" });
+  } else if (el.dataset.vacCopiar) {
+    try { await navigator.clipboard.writeText(el.dataset.vacCopiar); el.textContent = "✔ Copiado"; setTimeout(() => { el.textContent = "📋 Copiar"; }, 1500); } catch (er) { prompt("Copia el enlace:", el.dataset.vacCopiar); }
+  } else if (el.dataset.vacRecordar) {
+    el.disabled = true; el.textContent = "Enviando…";
+    const r = await fetch("/api/vacaciones/recordar", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: el.dataset.vacRecordar }) }).then(x => x.json()).catch(() => null);
+    const x = r && r.resultados && r.resultados[0];
+    alert(!r ? "No se pudo enviar." : r.error ? r.error : !x ? "No se envió." : x.omitido ? "No se envía: " + x.omitido + "." : x.ok ? "✔ Recordatorio enviado a " + x.nombre + "." : "✖ " + (x.error === "script_sin_actualizar" ? "Falta pegar la versión 13 del script de Google." : x.error));
+    await vacCargar();
+  } else if (el.dataset.vacNuevoEnlace) {
+    if (el.dataset.armado !== "1") { el.dataset.armado = "1"; el.textContent = "¿Seguro? Pulsa otra vez"; return; }
+    await vacPost("trabajador", { id: el.dataset.vacNuevoEnlace, nuevoEnlace: true });
+  } else if (el.dataset.vacActivo) {
+    await vacPost("trabajador", { id: el.dataset.vacActivo, activo: el.dataset.valor === "1" });
+  } else if (el.id === "vac-nuevo-btn") {
+    const inp = document.getElementById("vac-nuevo-nombre");
+    if (inp.value.trim() && await vacPost("trabajador", { nombre: inp.value.trim() })) inp.value = "";
+  }
+});
+document.getElementById("view-vacaciones").addEventListener("change", async e => {
+  if (e.target.dataset.vacDias) await vacPost("trabajador", { id: e.target.dataset.vacDias, diasElegir: Number(e.target.value) });
+});
+setTimeout(vacBadge, 3000);
+setInterval(vacBadge, 5 * 60 * 1000);
+
 let guiasLista = [];
 let guiaEditando = null;
 let guiaBorrarArmado = false;
@@ -20403,6 +20576,93 @@ async function handleFetch(request, env) {
       const res = await stub.fetch("https://do/publicidad", request.method === "POST" ? { method: "POST", body: await request.text() } : undefined);
       return new Response(await res.text(), { status: res.status, headers: { "content-type": "application/json" } });
     }
+    // Vacaciones (Jennifer, 2026-12-02): enlace personal del trabajador, que
+    // SOLO da acceso a pedir sus días (no a la app). Ver src/vacaciones.js.
+    const mVac = url.pathname.match(/^\/vacaciones\/([a-f0-9]{24})$/);
+    const mVacApi = url.pathname.match(/^\/api\/vac\/([a-f0-9]{24})(\/solicitar|\/cancelar|\/justificante)?$/);
+    if (mVacApi && mVacApi[2] === "/justificante" && request.method === "POST") {
+      // Justificante del médico: foto o PDF, hasta 10 MB, a R2 (justificantes/<id>/...).
+      const stub = env.ORDERS_STORE.get(env.ORDERS_STORE.idFromName("shopify"));
+      const id = url.searchParams.get("id") || "";
+      const ok = await stub.fetch("https://do/vacaciones/puede-subir", { method: "POST", body: JSON.stringify({ token: mVacApi[1], id }) }).then((x) => x.json()).catch(() => null);
+      if (!ok || !ok.ok) return Response.json({ ok: false, error: (ok && ok.error) || "No se pudo subir." }, { status: 400 });
+      const tipo = (request.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+      if (!/^image\//.test(tipo) && tipo !== "application/pdf") return Response.json({ ok: false, error: "Sube una foto o un PDF." }, { status: 400 });
+      const bytes = await request.arrayBuffer();
+      if (!bytes.byteLength || bytes.byteLength > 10 * 1024 * 1024) return Response.json({ ok: false, error: "El archivo es demasiado grande (máximo 10 MB)." }, { status: 400 });
+      const nombre = String(url.searchParams.get("nombre") || "justificante").replace(/[^\wÀ-ÿ .()-]/g, "_").slice(0, 100);
+      const key = "justificantes/" + id + "/" + Date.now() + "-" + nombre;
+      await env.IMAGENES.put(key, bytes, { httpMetadata: { contentType: tipo } });
+      const r = await stub.fetch("https://do/vacaciones/justificante", { method: "POST", body: JSON.stringify({ token: mVacApi[1], id, key, nombre, tipo }) }).then((x) => x.json());
+      if (!r.ok) { await env.IMAGENES.delete(key).catch(() => {}); return Response.json({ ok: false, error: r.error || "No se pudo guardar." }, { status: 400 }); }
+      if (r.anterior) await env.IMAGENES.delete(r.anterior).catch(() => {});
+      try { await llamarScriptSeur(env, "recordatorio", { para: VAC_AVISO_PARA, asunto: "📎 Justificante del médico: " + r.nombre + " (" + fechaVac(r.solicitud.desde) + ")", texto: r.nombre + " ha subido el justificante del médico del " + fechaVac(r.solicitud.desde) + " (" + r.solicitud.horaDesde + "–" + r.solicitud.horaHasta + ").\n\nLo puedes ver en la app: Personal › Vacaciones." }); } catch (e) {}
+      return Response.json({ ok: true, datos: r.datos }, { headers: { "x-robots-tag": "noindex, nofollow" } });
+    }
+    if (mVac || mVacApi) {
+      const stub = env.ORDERS_STORE.get(env.ORDERS_STORE.idFromName("shopify"));
+      const cab = { "x-robots-tag": "noindex, nofollow", "referrer-policy": "no-referrer" };
+      if (mVac && request.method === "GET") {
+        const r = await stub.fetch("https://do/vacaciones/publico?token=" + mVac[1]).then((x) => x.json()).catch(() => null);
+        return new Response(r && r.ok ? paginaVacaciones(mVac[1]) : paginaVacNoDisponible(), { status: r && r.ok ? 200 : 404, headers: { ...cab, "content-type": "text/html; charset=utf-8" } });
+      }
+      if (mVacApi && !mVacApi[2] && request.method === "GET") {
+        const res = await stub.fetch("https://do/vacaciones/publico?token=" + mVacApi[1]);
+        return new Response(await res.text(), { status: res.status, headers: { ...cab, "content-type": "application/json" } });
+      }
+      if (mVacApi && mVacApi[2] && request.method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        const res = await stub.fetch("https://do/vacaciones" + mVacApi[2], { method: "POST", body: JSON.stringify({ ...body, token: mVacApi[1] }) });
+        const r = await res.json();
+        // Aviso por email de cada solicitud nueva (acción "recordatorio" del Apps Script).
+        if (r.ok && mVacApi[2] === "/solicitar" && r.solicitud.tipo === "medico") {
+          const s = r.solicitud;
+          const texto = r.nombre + " pide permiso para ir al médico" + (s.paraQuien === "hijo" ? " (con su hijo/a menor de 16)" : "") + ":\n\n"
+            + "  " + fechaVac(s.desde) + ", de " + s.horaDesde + " a " + s.horaHasta + "\n"
+            + (s.nota ? "\nComentario: " + s.nota + "\n" : "")
+            + "\nEl justificante lo tiene que subir desde su enlace (se le recuerda por email esa tarde y al día siguiente).\n"
+            + "Apruébalo o recházalo en la app: Personal › Vacaciones.";
+          try { await llamarScriptSeur(env, "recordatorio", { para: VAC_AVISO_PARA, asunto: "🩺 Médico: " + r.nombre + " · " + fechaVac(s.desde) + " " + s.horaDesde + "–" + s.horaHasta, texto }); } catch (e) {}
+        } else if (r.ok && mVacApi[2] === "/solicitar" && r.solicitud.tipo === "otra") {
+          const s = r.solicitud;
+          const horas = s.horaDesde || s.horaHasta ? " (" + (s.horaDesde || "") + (s.horaHasta ? "–" + s.horaHasta : "") + ")" : "";
+          const texto = r.nombre + " ha hecho una solicitud para el " + fechaVac(s.desde) + horas + ":\n\n  " + s.nota + "\n\nApruébala o recházala en la app: Personal › Vacaciones.";
+          try { await llamarScriptSeur(env, "recordatorio", { para: VAC_AVISO_PARA, asunto: "✏️ Solicitud de " + r.nombre + " · " + fechaVac(s.desde) + horas, texto }); } catch (e) {}
+        } else if (r.ok && mVacApi[2] === "/solicitar") {
+          const s = r.solicitud;
+          const rango = fechaVac(s.desde) + (s.hasta !== s.desde ? " – " + fechaVac(s.hasta) : "");
+          const n = s.dias.length;
+          const texto = r.nombre + " ha pedido vacaciones:\n\n"
+            + "  " + rango + " (" + n + (n === 1 ? " día laborable" : " días laborables") + ")\n"
+            + "  Le quedarían " + r.quedan + " días.\n"
+            + (s.nota ? "\nComentario: " + s.nota + "\n" : "")
+            + (s.avisos.length ? "\n⚠ " + s.avisos.join("\n⚠ ") + "\n" : "")
+            + "\nApruébala o recházala en la app: Personal › Vacaciones.";
+          try { await llamarScriptSeur(env, "recordatorio", { para: VAC_AVISO_PARA, asunto: "🏖 Vacaciones: " + r.nombre + " pide " + rango, texto }); } catch (e) {}
+        }
+        delete r.solicitud; delete r.nombre; delete r.quedan;
+        return Response.json(r, { status: res.status, headers: cab });
+      }
+      return new Response("Not found", { status: 404 });
+    }
+    // Ver el justificante del médico (solo desde la app, con contraseña).
+    if (url.pathname === "/api/vacaciones/justificante" && request.method === "GET") {
+      const stub = env.ORDERS_STORE.get(env.ORDERS_STORE.idFromName("shopify"));
+      const r = await stub.fetch("https://do/vacaciones/justificante-info?id=" + encodeURIComponent(url.searchParams.get("id") || "")).then((x) => x.json()).catch(() => null);
+      const obj = r && r.ok ? await env.IMAGENES.get(r.justificante.key) : null;
+      if (!obj) return new Response("No encontrado", { status: 404 });
+      return new Response(obj.body, { headers: { "content-type": r.justificante.tipo || "application/octet-stream", "content-disposition": "inline; filename=\"" + encodeURIComponent(r.justificante.nombre) + "\"" } });
+    }
+    // Recordatorio de vacaciones a mano para un trabajador (botón en la app).
+    if (url.pathname === "/api/vacaciones/recordar" && request.method === "POST") {
+      const { id } = await request.json();
+      return Response.json(await enviarRecordatoriosVacaciones(env, { soloId: id }));
+    }
+    if (url.pathname === "/api/vacaciones" || url.pathname === "/api/vacaciones/resolver" || url.pathname === "/api/vacaciones/trabajador") {
+      const stub = env.ORDERS_STORE.get(env.ORDERS_STORE.idFromName("shopify"));
+      const res = await stub.fetch("https://do" + url.pathname.slice(4) + (request.method === "GET" ? "?origen=" + encodeURIComponent(url.origin) : ""), request.method === "POST" ? { method: "POST", body: await request.text() } : {});
+      return new Response(await res.text(), { status: res.status, headers: { "content-type": "application/json" } });
+    }
     // Página pública del presupuesto que se manda por WhatsApp (Jennifer, 2026-11-12).
     const mPresu = url.pathname.match(/^\/p\/([a-z0-9]{16,40})$/);
     if (mPresu && request.method === "GET") {
@@ -22124,8 +22384,64 @@ async function imagenesRoute(url, request, env) {
   return json({ error: "Ruta no encontrada" }, 404);
 }
 
+// ===== Contraseña de entrada al programa (Jennifer, 2026-12-02) =====
+// "Yo no quiero que ellos puedan acceder al programa": todo pide la clave
+// (secret APP_CLAVE) menos lo que tiene que verse desde fuera: presupuestos
+// por WhatsApp, enlace de vacaciones de cada trabajador y webhook de Shopify.
+// Sin APP_CLAVE configurada, el programa sigue abierto como antes.
+const RUTAS_PUBLICAS = [
+  /^\/p\/[a-z0-9]{16,40}$/, /^\/presupuesto-logo\.png$/,
+  /^\/vacaciones\/[a-f0-9]{24}$/, /^\/api\/vac\/[a-f0-9]{24}(\/solicitar|\/cancelar|\/justificante)?$/,
+  /^\/webhooks\/shopify\/orders$/, /^\/favicon\.ico$/,
+];
+async function firmaAcceso(clave) {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(clave), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const s = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode("hd-acceso-v1"));
+  return [...new Uint8Array(s)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function iguales(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+function paginaLogin(error, siguiente) {
+  const sig = String(siguiente || "/").startsWith("/") ? String(siguiente || "/") : "/";
+  return '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Gestión HappyDeal</title>'
+    + '<style>body{font-family:system-ui,"Segoe UI",Arial,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:linear-gradient(135deg,#14532d,#166534)}form{background:#fff;padding:28px 26px;border-radius:14px;width:300px;box-shadow:0 8px 30px #0003}h1{font-size:19px;margin:0 0 16px;color:#14532d}input{width:100%;box-sizing:border-box;padding:10px;font-size:15px;border:1px solid #cbd5e1;border-radius:8px}button{width:100%;margin-top:12px;padding:11px;border:0;border-radius:8px;background:#166534;color:#fff;font-size:15px;font-weight:600;cursor:pointer}.e{color:#b91c1c;font-size:13px;margin-top:10px}</style></head>'
+    + '<body><form method="POST" action="/entrar"><h1>Gestión HappyDeal</h1><input type="hidden" name="sig" value="' + sig.replace(/"/g, "") + '"><input type="password" name="clave" placeholder="Contraseña" autofocus autocomplete="current-password"><button>Entrar</button>'
+    + (error ? '<div class="e">Contraseña incorrecta.</div>' : "") + '</form></body></html>';
+}
+async function controlAcceso(request, env) {
+  if (!env.APP_CLAVE) return null;
+  const url = new URL(request.url);
+  if (RUTAS_PUBLICAS.some((r) => r.test(url.pathname))) return null;
+  const firma = await firmaAcceso(env.APP_CLAVE);
+  if (url.pathname === "/entrar" && request.method === "POST") {
+    const f = await request.formData().catch(() => null);
+    const sig = f && String(f.get("sig") || "/").startsWith("/") ? String(f.get("sig") || "/") : "/";
+    if (f && iguales(String(f.get("clave") || ""), env.APP_CLAVE)) {
+      return new Response(null, { status: 303, headers: { location: sig, "set-cookie": "hd_acceso=" + firma + "; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Lax" } });
+    }
+    await new Promise((r) => setTimeout(r, 800));
+    return new Response(paginaLogin(true, sig), { status: 401, headers: { "content-type": "text/html; charset=utf-8" } });
+  }
+  const cookie = (request.headers.get("cookie") || "").split(/;\s*/).find((c) => c.startsWith("hd_acceso="));
+  if (cookie && iguales(cookie.slice(10), firma)) return null;
+  if (request.method === "GET" && !url.pathname.startsWith("/api/") && (request.headers.get("accept") || "").includes("text/html")) {
+    return new Response(paginaLogin(false, url.pathname + url.search), { status: 401, headers: { "content-type": "text/html; charset=utf-8" } });
+  }
+  return Response.json({ ok: false, error: "Sin acceso: entra con la contraseña." }, { status: 401 });
+}
+
 export default {
   async fetch(request, env) {
+    const bloqueo = await controlAcceso(request, env);
+    if (bloqueo) {
+      const h = new Headers(bloqueo.headers);
+      h.set("Cache-Control", "no-store");
+      return new Response(bloqueo.body, { status: bloqueo.status, headers: h });
+    }
     const res = await handleFetch(request, env);
     // WebSocket upgrades (status 101) no admiten cabeceras extra sobre la
     // respuesta de upgrade.
@@ -22148,6 +22464,10 @@ export default {
     // Recordatorio de tareas por email (Jennifer, 2026-10-05): una vez al
     // día, en la primera pasada desde las 8:00 de Madrid.
     ctx.waitUntil(enviarRecordatorioTareas(env).catch(() => null));
+    // Recordatorio de vacaciones sin pedir (Jennifer, 2026-12-02).
+    ctx.waitUntil(enviarRecordatoriosVacaciones(env).catch(() => null));
+    // Justificante del médico que falta (Jennifer, 2026-12-02).
+    ctx.waitUntil(enviarAvisosJustificante(env).catch(() => null));
     // Informe mensual de NACEX a contabilidad y Jonathan Estrada (día 1, 9:00).
     ctx.waitUntil(enviarInformeNacexMensual(env).catch(() => null));
     // Solicitud de material a SEUR, un jueves sí y otro no desde las 9:00 (Jennifer, 2026-11-11).
@@ -22205,6 +22525,56 @@ async function revisarPreciosPedidos(env, { ids, reenviar } = {}) {
 // suyas (y las de "los dos"). Lo manda el Apps Script (accion
 // "recordatorio", destinatarios fijos en el script). forzar: manda ya,
 // aunque no haya tareas, y no cuenta como el envío del día.
+// Recordatorio de vacaciones sin pedir a cada trabajador (Jennifer,
+// 2026-12-02). Automático en las FECHAS_RECORDATORIO_VAC desde las 9:00 de
+// Madrid (una vez por persona y fecha); soloId = a mano desde la app.
+async function enviarRecordatoriosVacaciones(env, { soloId } = {}) {
+  const stub = env.ORDERS_STORE.get(env.ORDERS_STORE.idFromName("shopify"));
+  const ahora = new Date();
+  const hoy = ahora.toLocaleDateString("en-CA", { timeZone: "Europe/Madrid" });
+  const hora = Number(ahora.toLocaleString("en-GB", { timeZone: "Europe/Madrid", hour: "2-digit", hour12: false }).slice(0, 2)) % 24;
+  const d = await stub.fetch("https://do/vacaciones").then((r) => r.json());
+  if (!soloId && (hoy.slice(0, 4) !== String(d.anio) || !FECHAS_RECORDATORIO_VAC.includes(hoy.slice(5)) || hora < 9)) return { ok: true, hoyNo: true };
+  if (!d.origen) return { ok: false, error: "Abre una vez Personal › Vacaciones en la app para que sepa su dirección." };
+  const resultados = [];
+  for (const t of d.trabajadores) {
+    if (!t.activo || (soloId && t.id !== soloId)) continue;
+    const ya = ((d.avisosEnviados || {})[t.id] || []).some((a) => a.fecha === hoy && a.ok && !a.manual);
+    if (!soloId && ya) continue;
+    const sinPedir = t.diasElegir - t.usados;
+    if (sinPedir <= 0) { resultados.push({ nombre: t.nombre, omitido: "no le quedan días sin pedir" }); continue; }
+    const { asunto, texto } = textoRecordatorioVac({ nombre: t.nombre, anio: d.anio, sinPedir, pendientes: t.pendientes, enlace: d.origen + "/vacaciones/" + t.token, fecha: hoy });
+    const r = await llamarScriptSeur(env, "vacaciones-aviso", { para: claveVac(t.nombre), asunto, texto });
+    await stub.fetch("https://do/vacaciones/aviso-enviado", { method: "POST", body: JSON.stringify({ trabajadorId: t.id, fecha: hoy, manual: !!soloId, ok: !!r.ok && !r.omitido, error: r.ok ? (r.omitido ? "sin email en el script" : null) : r.error }) });
+    resultados.push({ nombre: t.nombre, ok: !!r.ok && !r.omitido, error: r.ok ? (r.omitido ? "No tiene email puesto en el script de Google." : null) : r.error });
+  }
+  return { ok: true, resultados };
+}
+
+// Justificante del médico que falta (Jennifer, 2026-12-02): email al
+// trabajador el mismo día desde las 17:00 ("tarde") y al día siguiente desde
+// las 9:00 ("dia-siguiente"), una vez cada uno.
+async function enviarAvisosJustificante(env) {
+  const stub = env.ORDERS_STORE.get(env.ORDERS_STORE.idFromName("shopify"));
+  const ahora = new Date();
+  const hoy = ahora.toLocaleDateString("en-CA", { timeZone: "Europe/Madrid" });
+  const ayer = new Date(Date.parse(hoy + "T12:00:00Z") - 864e5).toISOString().slice(0, 10);
+  const hora = Number(ahora.toLocaleString("en-GB", { timeZone: "Europe/Madrid", hour: "2-digit", hour12: false }).slice(0, 2)) % 24;
+  const d = await stub.fetch("https://do/vacaciones").then((r) => r.json());
+  if (!d.origen) return { ok: false };
+  for (const s of d.solicitudes) {
+    if (s.tipo !== "medico" || s.justificante || s.estado === "rechazada" || s.estado === "cancelada") continue;
+    const cual = s.desde === hoy && hora >= 17 ? "tarde" : s.desde === ayer && hora >= 9 ? "dia-siguiente" : null;
+    if (!cual || (s.avisosJustificante || []).some((a) => a.cual === cual)) continue;
+    const t = d.trabajadores.find((x) => x.id === s.trabajadorId);
+    if (!t || !t.activo) continue;
+    const { asunto, texto } = textoJustificanteVac({ nombre: t.nombre, s, enlace: d.origen + "/vacaciones/" + t.token, cual });
+    const r = await llamarScriptSeur(env, "vacaciones-aviso", { para: claveVac(t.nombre), asunto, texto });
+    await stub.fetch("https://do/vacaciones/aviso-justificante", { method: "POST", body: JSON.stringify({ id: s.id, cual, ok: !!r.ok && !r.omitido, error: r.ok ? (r.omitido ? "sin email en el script" : null) : r.error }) });
+  }
+  return { ok: true };
+}
+
 async function enviarRecordatorioTareas(env, { forzar } = {}) {
   const stub = env.ORDERS_STORE.get(env.ORDERS_STORE.idFromName("shopify"));
   const ahora = new Date();

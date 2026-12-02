@@ -1,4 +1,7 @@
 import { montanaPendiente } from "./cp-montana.js";
+import { CALENDARIOS, ANIO_VAC, TRABAJADORES_INICIALES, diasLaborables, avisosConvenio, fechaCorta } from "./vacaciones.js";
+// Token del enlace personal de vacaciones: 24 caracteres hex.
+const tokenVac = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
 import { enviarReservaAlmacen, bultosPorUnidad, lineaTextoReserva, referenciaPedidoAlmacen } from "./avisos-almacen.js";
 
 const ORPHAN_RE = /BEZEN0*([0-9]+)/i;
@@ -1976,6 +1979,142 @@ export class OrdersStore {
       if (c.categoria && !categorias.includes(c.categoria)) categorias.push(c.categoria);
       await this.state.storage.put("contactos", { lista, categorias });
       return Response.json({ ok: true, contacto: c, categorias });
+    }
+    // Vacaciones (Jennifer, 2026-12-02): ver src/vacaciones.js.
+    if (url.pathname.startsWith("/vacaciones")) {
+      const cargarVac = async () => {
+        let v = await this.state.storage.get("vacaciones");
+        if (!v) {
+          v = { trabajadores: TRABAJADORES_INICIALES.map((nombre) => ({ id: crypto.randomUUID(), nombre, token: tokenVac(), activo: true, diasElegir: CALENDARIOS[ANIO_VAC].diasElegir })), solicitudes: [] };
+          await this.state.storage.put("vacaciones", v);
+        }
+        return v;
+      };
+      const usadosDe = (v, tid) => v.solicitudes.filter((s) => s.trabajadorId === tid && (!s.tipo || s.tipo === "vacaciones") && (s.estado === "pendiente" || s.estado === "aprobada") && s.anio === ANIO_VAC).reduce((n, s) => n + s.dias.length, 0);
+      const vistaTrabajador = (v, t) => ({ ok: true, nombre: t.nombre, diasElegir: t.diasElegir, usados: usadosDe(v, t.id), solicitudes: v.solicitudes.filter((s) => s.trabajadorId === t.id && (s.anio === ANIO_VAC || s.tipo === "medico" || s.tipo === "otra")).map(({ id, tipo, desde, hasta, dias, horaDesde, horaHasta, paraQuien, justificante, estado, motivo, creado, nota }) => ({ id, tipo: tipo || "vacaciones", desde, hasta, dias, horaDesde, horaHasta, paraQuien, nota: tipo === "otra" ? nota : undefined, justificante: justificante ? justificante.nombre : null, estado, motivo: estado === "pendiente" ? "" : motivo || "", creado })) });
+      const porToken = (v, token) => v.trabajadores.find((t) => t.activo && t.token === String(token || ""));
+      const v = await cargarVac();
+      // --- Trabajador (con su token) ---
+      if (url.pathname === "/vacaciones/publico" && request.method === "GET") {
+        const t = porToken(v, url.searchParams.get("token"));
+        return t ? Response.json(vistaTrabajador(v, t)) : Response.json({ ok: false }, { status: 404 });
+      }
+      if (url.pathname === "/vacaciones/solicitar" && request.method === "POST") {
+        const d = await request.json();
+        const t = porToken(v, d.token);
+        if (!t) return Response.json({ ok: false, error: "Enlace no válido." }, { status: 404 });
+        const re = /^\d{4}-\d{2}-\d{2}$/;
+        // Permiso de médico: propio o de hijo/a menor de 16 (no gasta vacaciones).
+        // "Otro tipo de solicitudes": texto libre (llegar tarde, salir antes…), horas opcionales.
+        if (d.tipo === "medico" || d.tipo === "otra") {
+          const otra = d.tipo === "otra";
+          const fecha = String(d.desde || ""), hd = String(d.horaDesde || ""), hh = String(d.horaHasta || ""), rh = /^\d{2}:\d{2}$/;
+          if (otra && !String(d.nota || "").trim()) return Response.json({ ok: false, error: "Escribe qué necesitas." }, { status: 400 });
+          if (!re.test(fecha)) return Response.json({ ok: false, error: "Elige el día." }, { status: 400 });
+          if (otra ? ((hd && !rh.test(hd)) || (hh && !rh.test(hh)) || (hd && hh && hh <= hd)) : (!rh.test(hd) || !rh.test(hh) || hh <= hd)) return Response.json({ ok: false, error: "Revisa las horas." }, { status: 400 });
+          const hoy = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Madrid" });
+          const haceMes = new Date(Date.now() - 31 * 864e5).toISOString().slice(0, 10);
+          if (fecha < haceMes) return Response.json({ ok: false, error: "Esa fecha es demasiado antigua." }, { status: 400 });
+          if (fecha.slice(0, 4) > String(Number(hoy.slice(0, 4)) + 1)) return Response.json({ ok: false, error: "Revisa el año." }, { status: 400 });
+          const s = otra
+            ? { id: crypto.randomUUID(), tipo: "otra", trabajadorId: t.id, anio: Number(fecha.slice(0, 4)), desde: fecha, hasta: fecha, dias: [], horaDesde: hd, horaHasta: hh, nota: String(d.nota || "").trim().slice(0, 500), avisos: [], estado: "pendiente", creado: new Date().toISOString() }
+            : { id: crypto.randomUUID(), tipo: "medico", trabajadorId: t.id, anio: Number(fecha.slice(0, 4)), desde: fecha, hasta: fecha, dias: [], horaDesde: hd, horaHasta: hh, paraQuien: d.paraQuien === "hijo" ? "hijo" : "propio", nota: String(d.nota || "").trim().slice(0, 500), avisos: [], estado: "pendiente", creado: new Date().toISOString(), avisosJustificante: [] };
+          v.solicitudes.push(s);
+          await this.state.storage.put("vacaciones", v);
+          return Response.json({ ok: true, solicitud: s, nombre: t.nombre, quedan: t.diasElegir - usadosDe(v, t.id), datos: vistaTrabajador(v, t) });
+        }
+        const desde = String(d.desde || ""), hasta = String(d.hasta || d.desde || "");
+        if (!re.test(desde) || !re.test(hasta) || hasta < desde) return Response.json({ ok: false, error: "Revisa las fechas." }, { status: 400 });
+        if (!desde.startsWith(ANIO_VAC + "-") || !hasta.startsWith(ANIO_VAC + "-")) return Response.json({ ok: false, error: "Solo se pueden pedir días de " + ANIO_VAC + "." }, { status: 400 });
+        const dias = diasLaborables(desde, hasta);
+        if (!dias.length) return Response.json({ ok: false, error: "En esas fechas no hay días laborables." }, { status: 400 });
+        const yaPedidos = new Set(v.solicitudes.filter((s) => s.trabajadorId === t.id && (!s.tipo || s.tipo === "vacaciones") && (s.estado === "pendiente" || s.estado === "aprobada")).flatMap((s) => s.dias));
+        const repetidos = dias.filter((x) => yaPedidos.has(x));
+        if (repetidos.length) return Response.json({ ok: false, error: "Ya tienes pedido el " + repetidos.map(fechaCorta).join(", ") + "." }, { status: 400 });
+        if (usadosDe(v, t.id) + dias.length > t.diasElegir) return Response.json({ ok: false, error: "No te quedan días suficientes." }, { status: 400 });
+        const s = { id: crypto.randomUUID(), trabajadorId: t.id, anio: ANIO_VAC, desde, hasta, dias, nota: String(d.nota || "").trim().slice(0, 500), avisos: avisosConvenio(desde, hasta), estado: "pendiente", creado: new Date().toISOString() };
+        v.solicitudes.push(s);
+        await this.state.storage.put("vacaciones", v);
+        return Response.json({ ok: true, solicitud: s, nombre: t.nombre, quedan: t.diasElegir - usadosDe(v, t.id), datos: vistaTrabajador(v, t) });
+      }
+      // Justificante del médico subido por el trabajador (el archivo va a R2 desde el Worker).
+      if (url.pathname === "/vacaciones/puede-subir" && request.method === "POST") {
+        const d = await request.json();
+        const t = porToken(v, d.token);
+        const s = t && v.solicitudes.find((x) => x.id === d.id && x.trabajadorId === t.id && x.tipo === "medico");
+        if (!s || s.estado === "rechazada" || s.estado === "cancelada") return Response.json({ ok: false, error: "No se puede subir el justificante de esta solicitud." }, { status: 400 });
+        return Response.json({ ok: true });
+      }
+      if (url.pathname === "/vacaciones/justificante" && request.method === "POST") {
+        const d = await request.json();
+        const t = porToken(v, d.token);
+        const s = t && v.solicitudes.find((x) => x.id === d.id && x.trabajadorId === t.id && x.tipo === "medico");
+        if (!s) return Response.json({ ok: false, error: "Solicitud no encontrada." }, { status: 404 });
+        const anterior = s.justificante ? s.justificante.key : null;
+        s.justificante = { key: String(d.key), nombre: String(d.nombre || "justificante").slice(0, 120), tipo: String(d.tipo || ""), subido: new Date().toISOString() };
+        await this.state.storage.put("vacaciones", v);
+        return Response.json({ ok: true, anterior, solicitud: s, nombre: t.nombre, datos: vistaTrabajador(v, t) });
+      }
+      if (url.pathname === "/vacaciones/justificante-info" && request.method === "GET") {
+        const s = v.solicitudes.find((x) => x.id === url.searchParams.get("id"));
+        return s && s.justificante ? Response.json({ ok: true, justificante: s.justificante }) : Response.json({ ok: false }, { status: 404 });
+      }
+      if (url.pathname === "/vacaciones/aviso-justificante" && request.method === "POST") {
+        const d = await request.json();
+        const s = v.solicitudes.find((x) => x.id === d.id);
+        if (s) { (s.avisosJustificante = s.avisosJustificante || []).push({ cual: d.cual, cuando: new Date().toISOString(), ok: !!d.ok, error: d.error || null }); await this.state.storage.put("vacaciones", v); }
+        return Response.json({ ok: true });
+      }
+      if (url.pathname === "/vacaciones/cancelar" && request.method === "POST") {
+        const d = await request.json();
+        const t = porToken(v, d.token);
+        const s = t && v.solicitudes.find((x) => x.id === d.id && x.trabajadorId === t.id);
+        if (!s || s.estado !== "pendiente") return Response.json({ ok: false, error: "No se puede cancelar." }, { status: 400 });
+        s.estado = "cancelada"; s.resuelto = new Date().toISOString();
+        await this.state.storage.put("vacaciones", v);
+        return Response.json({ ok: true, datos: vistaTrabajador(v, t) });
+      }
+      // --- Jennifer (app) ---
+      if (url.pathname === "/vacaciones" && request.method === "GET") {
+        // Dirección del programa, para el enlace de los recordatorios automáticos.
+        const origen = url.searchParams.get("origen");
+        if (origen && /^https:\/\//.test(origen) && v.origen !== origen) { v.origen = origen; await this.state.storage.put("vacaciones", v); }
+        const pendDe = (tid) => v.solicitudes.filter((s) => s.trabajadorId === tid && s.estado === "pendiente" && s.anio === ANIO_VAC).reduce((n, s) => n + s.dias.length, 0);
+        return Response.json({ anio: ANIO_VAC, calendario: CALENDARIOS[ANIO_VAC], origen: v.origen || null, avisosEnviados: v.avisosEnviados || {}, trabajadores: v.trabajadores.map((t) => ({ ...t, usados: usadosDe(v, t.id), pendientes: pendDe(t.id) })), solicitudes: v.solicitudes });
+      }
+      if (url.pathname === "/vacaciones/aviso-enviado" && request.method === "POST") {
+        const d = await request.json();
+        v.avisosEnviados = v.avisosEnviados || {};
+        const l = v.avisosEnviados[d.trabajadorId] = v.avisosEnviados[d.trabajadorId] || [];
+        l.push({ fecha: d.fecha, cuando: new Date().toISOString(), manual: !!d.manual, ok: !!d.ok, error: d.error || null });
+        if (l.length > 40) l.splice(0, l.length - 40);
+        await this.state.storage.put("vacaciones", v);
+        return Response.json({ ok: true });
+      }
+      if (url.pathname === "/vacaciones/resolver" && request.method === "POST") {
+        const d = await request.json();
+        const s = v.solicitudes.find((x) => x.id === d.id);
+        if (!s || !["aprobada", "rechazada", "pendiente"].includes(d.estado)) return Response.json({ ok: false, error: "Solicitud no encontrada." }, { status: 404 });
+        s.estado = d.estado; s.motivo = String(d.motivo || "").trim().slice(0, 500); s.resueltoPor = d.usuario || null; s.resuelto = new Date().toISOString();
+        await this.state.storage.put("vacaciones", v);
+        return Response.json({ ok: true, solicitud: s });
+      }
+      if (url.pathname === "/vacaciones/trabajador" && request.method === "POST") {
+        const d = await request.json();
+        let t = d.id ? v.trabajadores.find((x) => x.id === d.id) : null;
+        if (!t) {
+          if (!String(d.nombre || "").trim()) return Response.json({ ok: false, error: "Pon el nombre." }, { status: 400 });
+          t = { id: crypto.randomUUID(), token: tokenVac(), activo: true, diasElegir: CALENDARIOS[ANIO_VAC].diasElegir };
+          v.trabajadores.push(t);
+        }
+        if (String(d.nombre || "").trim()) t.nombre = String(d.nombre).trim().slice(0, 60);
+        if (d.diasElegir !== undefined && Number.isFinite(Number(d.diasElegir))) t.diasElegir = Math.max(0, Math.min(60, Math.round(Number(d.diasElegir))));
+        if (d.nuevoEnlace) t.token = tokenVac();
+        if (d.activo !== undefined) t.activo = !!d.activo;
+        await this.state.storage.put("vacaciones", v);
+        return Response.json({ ok: true, trabajador: t });
+      }
+      return Response.json({ ok: false }, { status: 404 });
     }
     // Ayuda · Cómo se hace en Shopify (Jennifer, 2026-11-26): guías editables.
     if (url.pathname === "/guias-shopify" && request.method === "GET") {

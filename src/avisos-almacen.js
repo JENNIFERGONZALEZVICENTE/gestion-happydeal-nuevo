@@ -42,6 +42,8 @@ export async function llamarScriptSeur(env, accion, datos) {
     if (r.ok && accion === "nacex-informe" && !r.informe) return { ok: false, error: "script_sin_actualizar" };
     // Solicitud de material a SEUR (v12, 2026-11-11).
     if (r.ok && accion === "seur-material" && !r.material) return { ok: false, error: "script_sin_actualizar" };
+    // Recordatorio de vacaciones a cada trabajador (v13, 2026-12-02).
+    if (r.ok && accion === "vacaciones-aviso" && !r.vacaciones) return { ok: false, error: "script_sin_actualizar" };
     return r;
   } catch (e) {
     return { ok: false, error: "error_red" };
