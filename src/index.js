@@ -19436,6 +19436,10 @@ async function buildSeurExport(env, cargaId, opts = {}) {
       }
     }
   }
+  // En la carga pero marcado como ya enviado (Jennifer, 2026-12-02, BEZEN12391:
+  // salió el 27/11, el cliente lo pidió más tarde, SEUR lo anuló y se pasó a
+  // otra carga sin volver a "listo"): no sale en el fichero, pero se avisa.
+  const servidosEnCarga = backorders.filter((b) => b.cargaId === carga.id && b.estado === "servido" && !opts.incluirServidos && !pedidoCanceladoSrv(ordersById.get(b.orderId)));
   for (const b of backorders) {
     if ((b.estado === "listo-seur" || servido(b)) && b.cargaId === carga.id) {
       if (pedidoCanceladoSrv(ordersById.get(b.orderId))) { canceladosEnCarga.add(b.orderId); continue; }
@@ -19448,6 +19452,10 @@ async function buildSeurExport(env, cargaId, opts = {}) {
   const rowOrderIds = []; // orderId de cada fila de rows, mismo orden
   const rowPiezas = []; // piezas (stockModel/talla) de cada fila, para el coste de envío
   const avisos = [];
+  for (const b of servidosEnCarga) {
+    const o = ordersById.get(b.orderId);
+    avisos.push(`⚠ ${o ? referenciaPedido(o) : b.orderId}${b.refSuffix || ""}: está en esta carga pero marcado como YA ENVIADO (servido) — NO sale en el fichero. Si tiene que salir con etiqueta nueva, avisa a Jennifer para pasarlo a "listo".`);
+  }
   for (const { o, b } of cuarentenaEnCarga) {
     avisos.push(`⏸ ${o ? referenciaPedido(o) : b.orderId}: EN CUARENTENA (${b.cuarentena.motivo || "sin motivo"}) — NO sale en el fichero. Pregunta a Jennifer antes de quitar la cuarentena.`);
   }
@@ -20042,8 +20050,14 @@ async function handleFetch(request, env) {
           o.reviewReasons = [PREGUNTA_GROUPON_ECO];
         }
       }
-      const conMotor = orders.filter((o) => !retenerEco.has(o.id) && marketplaceFechaDesde(o.orderDate, cutoff) && marketplaceEstadoElegible(o));
-      const sinMotor = orders.filter((o) => retenerEco.has(o.id) || !(marketplaceFechaDesde(o.orderDate, cutoff) && marketplaceEstadoElegible(o)));
+      // Pedido que llega YA cancelado y nunca se tramitó (Jennifer, 2026-12-02,
+      // Worten 84460167-A: entró cancelado, cogió un 160x200 del stock y se
+      // metió en la carga de SEUR): se guarda sin pasar por stock ni cargas.
+      // Si ya estaba tramitado, sigue el camino de siempre de las cancelaciones.
+      const yaTramitados = new Set((await (await stub.fetch("https://do/orders")).json()).filter((o) => o.inventoryProcessed).map((o) => o.id));
+      const canceladoNuevo = (o) => pedidoCanceladoSrv(o) && !yaTramitados.has(o.id);
+      const conMotor = orders.filter((o) => !retenerEco.has(o.id) && !canceladoNuevo(o) && marketplaceFechaDesde(o.orderDate, cutoff) && marketplaceEstadoElegible(o));
+      const sinMotor = orders.filter((o) => retenerEco.has(o.id) || canceladoNuevo(o) || !(marketplaceFechaDesde(o.orderDate, cutoff) && marketplaceEstadoElegible(o)));
       let tramitadosAhora = 0;
       if (conMotor.length) {
         const r = await stub.fetch("https://do/orders/import", { method: "POST", body: JSON.stringify(conMotor) }).then((x) => x.json()).catch(() => ({}));
