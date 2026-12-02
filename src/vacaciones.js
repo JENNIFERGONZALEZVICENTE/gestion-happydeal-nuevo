@@ -21,8 +21,8 @@ export const CALENDARIOS = {
 };
 export const ANIO_VAC = 2027;
 
-// Destinatario del aviso de cada solicitud (clave del Apps Script, acción "recordatorio").
-export const VAC_AVISO_PARA = "JENNIFER";
+// Destinatario del aviso de cada solicitud (clave en el Apps Script de vacaciones).
+export const VAC_AVISO_PARA = "RESPONSABLE";
 
 export const TRABAJADORES_INICIALES = ["Giselle", "Jonathan", "Sergio", "Jennifer"];
 

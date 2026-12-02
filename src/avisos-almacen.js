@@ -42,8 +42,30 @@ export async function llamarScriptSeur(env, accion, datos) {
     if (r.ok && accion === "nacex-informe" && !r.informe) return { ok: false, error: "script_sin_actualizar" };
     // Solicitud de material a SEUR (v12, 2026-11-11).
     if (r.ok && accion === "seur-material" && !r.material) return { ok: false, error: "script_sin_actualizar" };
-    // Recordatorio de vacaciones a cada trabajador (v13, 2026-12-02).
-    if (r.ok && accion === "vacaciones-aviso" && !r.vacaciones) return { ok: false, error: "script_sin_actualizar" };
+    return r;
+  } catch (e) {
+    return { ok: false, error: "error_red" };
+  }
+}
+
+// Vacaciones y permisos (Jennifer, 2026-12-02): Apps Script APARTE, para no
+// mezclar con el del almacén (Descargas/APPS-SCRIPT-VACACIONES-Y-PERMISOS.txt).
+// Secrets del Worker: VAC_AVISO_URL, VAC_AVISO_SECRET. Los emails están fijos
+// en el script: para = "GISELLE"|"JONATHAN"|"SERGIO"|"JENNIFER"|"RESPONSABLE".
+export async function llamarScriptVacaciones(env, { para, asunto, texto }) {
+  if (!env.VAC_AVISO_URL || !env.VAC_AVISO_SECRET) return { ok: false, error: "sin_configurar" };
+  try {
+    let res = await fetch(env.VAC_AVISO_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      redirect: "manual",
+      body: JSON.stringify({ secreto: env.VAC_AVISO_SECRET, accion: "vacaciones-aviso", para, asunto, texto }),
+    });
+    const destino = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+    if (destino) res = await fetch(destino);
+    const r = await res.json().catch(() => null);
+    if (!r) return { ok: false, error: "respuesta_no_json_status_" + res.status };
+    if (r.ok && !r.vacaciones) return { ok: false, error: "script_equivocado" };
     return r;
   } catch (e) {
     return { ok: false, error: "error_red" };

@@ -3,7 +3,7 @@ export { InventoryStore } from "./inventory-store.js";
 import { parseCabeceroVariant, matchCabeceroRecipeKey, CABECERO_RECIPES, findBestPrefixMatch, PREGUNTA_FORMATO_160 } from "./inventory-store.js";
 import { etiquetaTransformacionPdf, resumenSeurPdf, base64DeBytes, etiquetaNacexPdf } from "./etiqueta-pdf.js";
 import { CP_MONTANA, CP_REMOTA } from "./cp-montana.js";
-import { enviarEmailAlmacen, llamarScriptSeur, enviarReservaAlmacen, bultosPorUnidad, lineaTextoReserva, fechaHoyEs, referenciaPedidoAlmacen, modeloCorto } from "./avisos-almacen.js";
+import { enviarEmailAlmacen, llamarScriptSeur, llamarScriptVacaciones,enviarReservaAlmacen, bultosPorUnidad, lineaTextoReserva, fechaHoyEs, referenciaPedidoAlmacen, modeloCorto } from "./avisos-almacen.js";
 import { LOGO_PRESUPUESTO_PNG_BASE64 } from "./presupuesto-logo.js";
 import { PLANTILLA_MATERIAL_SEUR_B64, PLANTILLA_MATERIAL_SEUR_NOMBRE } from "./plantilla-material-seur.js";
 import { paginaPresupuesto, paginaNoDisponible, elegirResena, resenasDeHtml } from "./presupuesto-publico.js";
@@ -7406,7 +7406,7 @@ document.getElementById("view-vacaciones").addEventListener("click", async e => 
     el.disabled = true; el.textContent = "Enviando…";
     const r = await fetch("/api/vacaciones/recordar", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: el.dataset.vacRecordar }) }).then(x => x.json()).catch(() => null);
     const x = r && r.resultados && r.resultados[0];
-    alert(!r ? "No se pudo enviar." : r.error ? r.error : !x ? "No se envió." : x.omitido ? "No se envía: " + x.omitido + "." : x.ok ? "✔ Recordatorio enviado a " + x.nombre + "." : "✖ " + (x.error === "script_sin_actualizar" ? "Falta pegar la versión 13 del script de Google." : x.error));
+    alert(!r ? "No se pudo enviar." : r.error ? r.error : !x ? "No se envió." : x.omitido ? "No se envía: " + x.omitido + "." : x.ok ? "✔ Recordatorio enviado a " + x.nombre + "." : "✖ " + (x.error === "sin_configurar" ? "Falta conectar el script de Google de vacaciones." : x.error));
     await vacCargar();
   } else if (el.dataset.vacNuevoEnlace) {
     if (el.dataset.armado !== "1") { el.dataset.armado = "1"; el.textContent = "¿Seguro? Pulsa otra vez"; return; }
@@ -20596,7 +20596,7 @@ async function handleFetch(request, env) {
       const r = await stub.fetch("https://do/vacaciones/justificante", { method: "POST", body: JSON.stringify({ token: mVacApi[1], id, key, nombre, tipo }) }).then((x) => x.json());
       if (!r.ok) { await env.IMAGENES.delete(key).catch(() => {}); return Response.json({ ok: false, error: r.error || "No se pudo guardar." }, { status: 400 }); }
       if (r.anterior) await env.IMAGENES.delete(r.anterior).catch(() => {});
-      try { await llamarScriptSeur(env, "recordatorio", { para: VAC_AVISO_PARA, asunto: "📎 Justificante del médico: " + r.nombre + " (" + fechaVac(r.solicitud.desde) + ")", texto: r.nombre + " ha subido el justificante del médico del " + fechaVac(r.solicitud.desde) + " (" + r.solicitud.horaDesde + "–" + r.solicitud.horaHasta + ").\n\nLo puedes ver en la app: Personal › Vacaciones." }); } catch (e) {}
+      try { await llamarScriptVacaciones(env, { para: VAC_AVISO_PARA, asunto: "📎 Justificante del médico: " + r.nombre + " (" + fechaVac(r.solicitud.desde) + ")", texto: r.nombre + " ha subido el justificante del médico del " + fechaVac(r.solicitud.desde) + " (" + r.solicitud.horaDesde + "–" + r.solicitud.horaHasta + ").\n\nLo puedes ver en la app: Personal › Vacaciones." }); } catch (e) {}
       return Response.json({ ok: true, datos: r.datos }, { headers: { "x-robots-tag": "noindex, nofollow" } });
     }
     if (mVac || mVacApi) {
@@ -20622,12 +20622,12 @@ async function handleFetch(request, env) {
             + (s.nota ? "\nComentario: " + s.nota + "\n" : "")
             + "\nEl justificante lo tiene que subir desde su enlace (se le recuerda por email esa tarde y al día siguiente).\n"
             + "Apruébalo o recházalo en la app: Personal › Vacaciones.";
-          try { await llamarScriptSeur(env, "recordatorio", { para: VAC_AVISO_PARA, asunto: "🩺 Médico: " + r.nombre + " · " + fechaVac(s.desde) + " " + s.horaDesde + "–" + s.horaHasta, texto }); } catch (e) {}
+          try { await llamarScriptVacaciones(env, { para: VAC_AVISO_PARA, asunto: "🩺 Médico: " + r.nombre + " · " + fechaVac(s.desde) + " " + s.horaDesde + "–" + s.horaHasta, texto }); } catch (e) {}
         } else if (r.ok && mVacApi[2] === "/solicitar" && r.solicitud.tipo === "otra") {
           const s = r.solicitud;
           const horas = s.horaDesde || s.horaHasta ? " (" + (s.horaDesde || "") + (s.horaHasta ? "–" + s.horaHasta : "") + ")" : "";
           const texto = r.nombre + " ha hecho una solicitud para el " + fechaVac(s.desde) + horas + ":\n\n  " + s.nota + "\n\nApruébala o recházala en la app: Personal › Vacaciones.";
-          try { await llamarScriptSeur(env, "recordatorio", { para: VAC_AVISO_PARA, asunto: "✏️ Solicitud de " + r.nombre + " · " + fechaVac(s.desde) + horas, texto }); } catch (e) {}
+          try { await llamarScriptVacaciones(env, { para: VAC_AVISO_PARA, asunto: "✏️ Solicitud de " + r.nombre + " · " + fechaVac(s.desde) + horas, texto }); } catch (e) {}
         } else if (r.ok && mVacApi[2] === "/solicitar") {
           const s = r.solicitud;
           const rango = fechaVac(s.desde) + (s.hasta !== s.desde ? " – " + fechaVac(s.hasta) : "");
@@ -20638,7 +20638,7 @@ async function handleFetch(request, env) {
             + (s.nota ? "\nComentario: " + s.nota + "\n" : "")
             + (s.avisos.length ? "\n⚠ " + s.avisos.join("\n⚠ ") + "\n" : "")
             + "\nApruébala o recházala en la app: Personal › Vacaciones.";
-          try { await llamarScriptSeur(env, "recordatorio", { para: VAC_AVISO_PARA, asunto: "🏖 Vacaciones: " + r.nombre + " pide " + rango, texto }); } catch (e) {}
+          try { await llamarScriptVacaciones(env, { para: VAC_AVISO_PARA, asunto: "🏖 Vacaciones: " + r.nombre + " pide " + rango, texto }); } catch (e) {}
         }
         delete r.solicitud; delete r.nombre; delete r.quedan;
         return Response.json(r, { status: res.status, headers: cab });
@@ -22544,7 +22544,7 @@ async function enviarRecordatoriosVacaciones(env, { soloId } = {}) {
     const sinPedir = t.diasElegir - t.usados;
     if (sinPedir <= 0) { resultados.push({ nombre: t.nombre, omitido: "no le quedan días sin pedir" }); continue; }
     const { asunto, texto } = textoRecordatorioVac({ nombre: t.nombre, anio: d.anio, sinPedir, pendientes: t.pendientes, enlace: d.origen + "/vacaciones/" + t.token, fecha: hoy });
-    const r = await llamarScriptSeur(env, "vacaciones-aviso", { para: claveVac(t.nombre), asunto, texto });
+    const r = await llamarScriptVacaciones(env, { para: claveVac(t.nombre), asunto, texto });
     await stub.fetch("https://do/vacaciones/aviso-enviado", { method: "POST", body: JSON.stringify({ trabajadorId: t.id, fecha: hoy, manual: !!soloId, ok: !!r.ok && !r.omitido, error: r.ok ? (r.omitido ? "sin email en el script" : null) : r.error }) });
     resultados.push({ nombre: t.nombre, ok: !!r.ok && !r.omitido, error: r.ok ? (r.omitido ? "No tiene email puesto en el script de Google." : null) : r.error });
   }
@@ -22569,7 +22569,7 @@ async function enviarAvisosJustificante(env) {
     const t = d.trabajadores.find((x) => x.id === s.trabajadorId);
     if (!t || !t.activo) continue;
     const { asunto, texto } = textoJustificanteVac({ nombre: t.nombre, s, enlace: d.origen + "/vacaciones/" + t.token, cual });
-    const r = await llamarScriptSeur(env, "vacaciones-aviso", { para: claveVac(t.nombre), asunto, texto });
+    const r = await llamarScriptVacaciones(env, { para: claveVac(t.nombre), asunto, texto });
     await stub.fetch("https://do/vacaciones/aviso-justificante", { method: "POST", body: JSON.stringify({ id: s.id, cual, ok: !!r.ok && !r.omitido, error: r.ok ? (r.omitido ? "sin email en el script" : null) : r.error }) });
   }
   return { ok: true };
