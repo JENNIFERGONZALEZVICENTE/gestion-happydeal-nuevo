@@ -1,5 +1,5 @@
 import { montanaPendiente } from "./cp-montana.js";
-import { CALENDARIOS, ANIO_VAC, TRABAJADORES_INICIALES, diasLaborables, avisosConvenio, fechaCorta } from "./vacaciones.js";
+import { CALENDARIOS, ANIO_VAC, TRABAJADORES_INICIALES, diasLaborables, avisosConvenio, fechaCorta, saldoVac } from "./vacaciones.js";
 // Token del enlace personal de vacaciones: 24 caracteres hex.
 const tokenVac = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
 import { enviarReservaAlmacen, bultosPorUnidad, lineaTextoReserva, referenciaPedidoAlmacen } from "./avisos-almacen.js";
@@ -1990,8 +1990,11 @@ export class OrdersStore {
         }
         return v;
       };
-      const usadosDe = (v, tid) => v.solicitudes.filter((s) => s.trabajadorId === tid && (!s.tipo || s.tipo === "vacaciones") && (s.estado === "pendiente" || s.estado === "aprobada") && s.anio === ANIO_VAC).reduce((n, s) => n + s.dias.length, 0);
-      const vistaTrabajador = (v, t) => ({ ok: true, nombre: t.nombre, diasElegir: t.diasElegir, usados: usadosDe(v, t.id), solicitudes: v.solicitudes.filter((s) => s.trabajadorId === t.id && (s.anio === ANIO_VAC || s.tipo === "medico" || s.tipo === "otra")).map(({ id, tipo, desde, hasta, dias, horaDesde, horaHasta, paraQuien, justificante, estado, motivo, creado, nota }) => ({ id, tipo: tipo || "vacaciones", desde, hasta, dias, horaDesde, horaHasta, paraQuien, nota: tipo === "otra" ? nota : undefined, justificante: justificante ? justificante.nombre : null, estado, motivo: estado === "pendiente" ? "" : motivo || "", creado })) });
+      const diasDe = (v, tid) => v.solicitudes.filter((s) => s.trabajadorId === tid && (!s.tipo || s.tipo === "vacaciones") && (s.estado === "pendiente" || s.estado === "aprobada") && s.anio === ANIO_VAC).flatMap((s) => s.dias);
+      const usadosDe = (v, tid) => diasDe(v, tid).length;
+      const hoyVac = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Madrid" });
+      const quedanDe = (v, t) => saldoVac(t, diasDe(v, t.id), hoyVac()).quedan;
+      const vistaTrabajador = (v, t) => ({ ok: true, nombre: t.nombre, diasElegir: t.diasElegir, diasAnterior: t.diasAnterior || 0, limiteAnterior: t.limiteAnterior || "", diasVac: diasDe(v, t.id), usados: usadosDe(v, t.id), solicitudes: v.solicitudes.filter((s) => s.trabajadorId === t.id && (s.anio === ANIO_VAC || s.tipo === "medico" || s.tipo === "otra")).map(({ id, tipo, desde, hasta, dias, horaDesde, horaHasta, paraQuien, justificante, estado, motivo, creado, nota }) => ({ id, tipo: tipo || "vacaciones", desde, hasta, dias, horaDesde, horaHasta, paraQuien, nota: tipo === "otra" ? nota : undefined, justificante: justificante ? justificante.nombre : null, estado, motivo: estado === "pendiente" ? "" : motivo || "", creado })) });
       const porToken = (v, token) => v.trabajadores.find((t) => t.activo && t.token === String(token || ""));
       const v = await cargarVac();
       // --- Trabajador (con su token) ---
@@ -2021,7 +2024,7 @@ export class OrdersStore {
             : { id: crypto.randomUUID(), tipo: "medico", trabajadorId: t.id, anio: Number(fecha.slice(0, 4)), desde: fecha, hasta: fecha, dias: [], horaDesde: hd, horaHasta: hh, paraQuien: d.paraQuien === "hijo" ? "hijo" : "propio", nota: String(d.nota || "").trim().slice(0, 500), avisos: [], estado: "pendiente", creado: new Date().toISOString(), avisosJustificante: [] };
           v.solicitudes.push(s);
           await this.state.storage.put("vacaciones", v);
-          return Response.json({ ok: true, solicitud: s, nombre: t.nombre, quedan: t.diasElegir - usadosDe(v, t.id), datos: vistaTrabajador(v, t) });
+          return Response.json({ ok: true, solicitud: s, nombre: t.nombre, quedan: quedanDe(v, t), datos: vistaTrabajador(v, t) });
         }
         const desde = String(d.desde || ""), hasta = String(d.hasta || d.desde || "");
         if (!re.test(desde) || !re.test(hasta) || hasta < desde) return Response.json({ ok: false, error: "Revisa las fechas." }, { status: 400 });
@@ -2031,11 +2034,12 @@ export class OrdersStore {
         const yaPedidos = new Set(v.solicitudes.filter((s) => s.trabajadorId === t.id && (!s.tipo || s.tipo === "vacaciones") && (s.estado === "pendiente" || s.estado === "aprobada")).flatMap((s) => s.dias));
         const repetidos = dias.filter((x) => yaPedidos.has(x));
         if (repetidos.length) return Response.json({ ok: false, error: "Ya tienes pedido el " + repetidos.map(fechaCorta).join(", ") + "." }, { status: 400 });
-        if (usadosDe(v, t.id) + dias.length > t.diasElegir) return Response.json({ ok: false, error: "No te quedan días suficientes." }, { status: 400 });
+        const sv = saldoVac(t, diasDe(v, t.id).concat(dias), hoyVac());
+        if (!sv.valido) return Response.json({ ok: false, error: sv.lim && sv.antQuedan > 0 && dias.some((x) => x > sv.lim) ? "Los días de " + (ANIO_VAC - 1) + " hay que cogerlos como muy tarde el " + fechaCorta(sv.lim) + ". Para fechas posteriores no te quedan días suficientes." : "No te quedan días suficientes." }, { status: 400 });
         const s = { id: crypto.randomUUID(), trabajadorId: t.id, anio: ANIO_VAC, desde, hasta, dias, nota: String(d.nota || "").trim().slice(0, 500), avisos: avisosConvenio(desde, hasta), estado: "pendiente", creado: new Date().toISOString() };
         v.solicitudes.push(s);
         await this.state.storage.put("vacaciones", v);
-        return Response.json({ ok: true, solicitud: s, nombre: t.nombre, quedan: t.diasElegir - usadosDe(v, t.id), datos: vistaTrabajador(v, t) });
+        return Response.json({ ok: true, solicitud: s, nombre: t.nombre, quedan: quedanDe(v, t), datos: vistaTrabajador(v, t) });
       }
       // Justificante del médico subido por el trabajador (el archivo va a R2 desde el Worker).
       if (url.pathname === "/vacaciones/puede-subir" && request.method === "POST") {
@@ -2080,7 +2084,7 @@ export class OrdersStore {
         const origen = url.searchParams.get("origen");
         if (origen && /^https:\/\//.test(origen) && v.origen !== origen) { v.origen = origen; await this.state.storage.put("vacaciones", v); }
         const pendDe = (tid) => v.solicitudes.filter((s) => s.trabajadorId === tid && s.estado === "pendiente" && s.anio === ANIO_VAC).reduce((n, s) => n + s.dias.length, 0);
-        return Response.json({ anio: ANIO_VAC, calendario: CALENDARIOS[ANIO_VAC], origen: v.origen || null, avisosEnviados: v.avisosEnviados || {}, trabajadores: v.trabajadores.map((t) => ({ ...t, usados: usadosDe(v, t.id), pendientes: pendDe(t.id) })), solicitudes: v.solicitudes });
+        return Response.json({ anio: ANIO_VAC, calendario: CALENDARIOS[ANIO_VAC], origen: v.origen || null, avisosEnviados: v.avisosEnviados || {}, trabajadores: v.trabajadores.map((t) => ({ ...t, usados: usadosDe(v, t.id), pendientes: pendDe(t.id), saldo: saldoVac(t, diasDe(v, t.id), hoyVac()) })), solicitudes: v.solicitudes });
       }
       if (url.pathname === "/vacaciones/aviso-enviado" && request.method === "POST") {
         const d = await request.json();
@@ -2109,6 +2113,8 @@ export class OrdersStore {
         }
         if (String(d.nombre || "").trim()) t.nombre = String(d.nombre).trim().slice(0, 60);
         if (d.diasElegir !== undefined && Number.isFinite(Number(d.diasElegir))) t.diasElegir = Math.max(0, Math.min(60, Math.round(Number(d.diasElegir))));
+        if (d.diasAnterior !== undefined && Number.isFinite(Number(d.diasAnterior))) t.diasAnterior = Math.max(0, Math.min(60, Math.round(Number(d.diasAnterior))));
+        if (d.limiteAnterior !== undefined) t.limiteAnterior = /^\d{4}-\d{2}-\d{2}$/.test(String(d.limiteAnterior)) ? String(d.limiteAnterior) : "";
         if (d.nuevoEnlace) t.token = tokenVac();
         if (d.activo !== undefined) t.activo = !!d.activo;
         await this.state.storage.put("vacaciones", v);

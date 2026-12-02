@@ -7,7 +7,7 @@ import { enviarEmailAlmacen, llamarScriptSeur, llamarScriptVacaciones,enviarRese
 import { LOGO_PRESUPUESTO_PNG_BASE64 } from "./presupuesto-logo.js";
 import { PLANTILLA_MATERIAL_SEUR_B64, PLANTILLA_MATERIAL_SEUR_NOMBRE } from "./plantilla-material-seur.js";
 import { paginaPresupuesto, paginaNoDisponible, elegirResena, resenasDeHtml } from "./presupuesto-publico.js";
-import { paginaVacaciones, paginaVacNoDisponible, fechaCorta as fechaVac, VAC_AVISO_PARA, FECHAS_RECORDATORIO_VAC, claveVac, textoRecordatorioVac, textoJustificanteVac } from "./vacaciones.js";
+import { paginaVacaciones, paginaVacNoDisponible, fechaCorta as fechaVac, VAC_AVISO_PARA, FECHAS_RECORDATORIO_VAC, claveVac, textoRecordatorioVac, textoJustificanteVac, restarDias } from "./vacaciones.js";
 
 // Interruptor de Fase 2 de cada "marketplace" (Carrefour, Jennifer,
 // 2026-09-17, activado parcialmente 2026-09-19; generalizado el mismo día
@@ -7332,7 +7332,7 @@ function vacPintar() {
       return '<div style="border:1px solid #fcd34d;background:#fffbeb;border-radius:10px;padding:10px 14px;margin-bottom:10px">'
         + '<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><div><b>' + escapeAttr(t.nombre || "?") + '</b> · ' + vacRango(s)
         + (s.tipo === "otra" ? ' · <b>Otro tipo de solicitud</b>' : s.tipo === "medico" ? ' · <b>Asistencia sanitaria</b> ' + vacJust(s) : ' · <b>' + s.dias.length + '</b> día' + (s.dias.length === 1 ? "" : "s")
-        + ' <span style="color:var(--muted);font-size:12px">(le quedarían ' + (t.diasElegir - t.usados) + ' de ' + t.diasElegir + ')</span>') + '</div>'
+        + ' <span style="color:var(--muted);font-size:12px">(le quedarían ' + (t.saldo ? t.saldo.quedan : t.diasElegir - t.usados) + ' de ' + (t.saldo ? t.saldo.total : t.diasElegir) + ')</span>') + '</div>'
         + '<span style="color:var(--muted);font-size:12px">pedida el ' + vacFc(s.creado.slice(0, 10)) + '</span></div>'
         + (s.nota && s.tipo !== "otra" ? '<div style="font-size:13px;margin-top:4px">💬 ' + escapeAttr(s.nota) + '</div>' : "")
         + (s.avisos || []).map(a => '<div style="font-size:12px;color:#92400e;margin-top:3px">⚠ ' + escapeAttr(a) + '</div>').join("")
@@ -7341,12 +7341,14 @@ function vacPintar() {
         + '<button type="button" data-vac-resolver="aprobada" data-id="' + s.id + '" style="background:#16a34a">✔ Aprobar</button>'
         + '<button type="button" data-vac-resolver="rechazada" data-id="' + s.id + '" style="background:#dc2626">✖ Rechazar</button></div></div>';
     }).join("") : '<div style="color:var(--muted)">No hay solicitudes pendientes.</div>');
-  document.getElementById("vac-trabajadores").innerHTML = '<table class="tabla" style="border-collapse:collapse;width:100%;max-width:980px"><tr style="text-align:left"><th style="padding:6px">Trabajador</th><th style="padding:6px">Días a elegir</th><th style="padding:6px">Pedidos / aprobados</th><th style="padding:6px">Le quedan</th><th style="padding:6px">Enlace</th><th style="padding:6px">Último recordatorio</th><th></th></tr>'
+  document.getElementById("vac-trabajadores").innerHTML = '<table class="tabla" style="border-collapse:collapse;width:100%;max-width:980px"><tr style="text-align:left"><th style="padding:6px">Trabajador</th><th style="padding:6px">Días a elegir</th><th style="padding:6px">Del año anterior<div style="font-weight:400;font-size:11px;color:var(--muted)">días · coger antes del</div></th><th style="padding:6px">Pedidos / aprobados</th><th style="padding:6px">Le quedan</th><th style="padding:6px">Enlace</th><th style="padding:6px">Último recordatorio</th><th></th></tr>'
     + d.trabajadores.map(t => {
       const link = location.origin + "/vacaciones/" + t.token;
       return '<tr style="border-top:1px solid #e5e7eb' + (t.activo ? "" : ";opacity:.5") + '"><td style="padding:6px"><b>' + escapeAttr(t.nombre) + '</b>' + (t.activo ? "" : " (enlace anulado)") + '</td>'
         + '<td style="padding:6px"><input type="number" min="0" max="60" value="' + t.diasElegir + '" data-vac-dias="' + t.id + '" style="width:64px" /></td>'
-        + '<td style="padding:6px">' + t.usados + '</td><td style="padding:6px"><b>' + (t.diasElegir - t.usados) + '</b></td>'
+        + '<td style="padding:6px;white-space:nowrap"><input type="number" min="0" max="60" value="' + (t.diasAnterior || 0) + '" data-vac-ant="' + t.id + '" style="width:56px" /> <input type="date" value="' + escapeAttr(t.limiteAnterior || "") + '" data-vac-lim="' + t.id + '" title="Fecha límite para coger los días del año anterior" />'
+        + (t.saldo && t.saldo.ant ? '<div style="font-size:11px;color:' + (t.saldo.antCaducados ? "#b91c1c" : "var(--muted)") + '">' + (t.saldo.antCaducados ? t.saldo.antCaducados + " caducados" : t.saldo.antQuedan ? "le quedan " + t.saldo.antQuedan + " por pedir" : "todos pedidos") + (t.saldo.lim ? "" : " · ⚠ sin fecha límite") + '</div>' : "") + '</td>'
+        + '<td style="padding:6px">' + t.usados + '</td><td style="padding:6px"><b>' + (t.saldo ? t.saldo.quedan : t.diasElegir - t.usados) + '</b></td>'
         + '<td style="padding:6px">' + (t.activo ? '<button type="button" class="secondary" data-vac-copiar="' + escapeAttr(link) + '">📋 Copiar</button> <a class="btn-link" href="https://wa.me/?text=' + encodeURIComponent("Hola " + t.nombre + ", este es tu enlace para pedir las vacaciones de " + d.anio + ": " + link) + '" target="_blank" rel="noopener">WhatsApp</a> <a href="' + escapeAttr(link) + '" target="_blank" rel="noopener" style="font-size:12px">ver</a>' : "") + '</td>'
         + '<td style="padding:6px;font-size:12px">' + (function () { const l = ((d.avisosEnviados || {})[t.id] || []).slice(-1)[0]; return l ? (l.ok ? "✔ " : "✖ ") + vacFc(l.cuando.slice(0, 10)) + (l.error ? '<div style="color:#b91c1c">' + escapeAttr(l.error) + '</div>' : "") : '<span style="color:var(--muted)">—</span>'; })()
         + (t.activo ? '<div><button type="button" class="secondary" data-vac-recordar="' + t.id + '" style="font-size:11px;margin-top:3px">✉ Enviar ahora</button></div>' : "") + '</td>'
@@ -7420,6 +7422,8 @@ document.getElementById("view-vacaciones").addEventListener("click", async e => 
 });
 document.getElementById("view-vacaciones").addEventListener("change", async e => {
   if (e.target.dataset.vacDias) await vacPost("trabajador", { id: e.target.dataset.vacDias, diasElegir: Number(e.target.value) });
+  if (e.target.dataset.vacAnt) await vacPost("trabajador", { id: e.target.dataset.vacAnt, diasAnterior: Number(e.target.value) });
+  if (e.target.dataset.vacLim) await vacPost("trabajador", { id: e.target.dataset.vacLim, limiteAnterior: e.target.value });
 });
 setTimeout(vacBadge, 3000);
 setInterval(vacBadge, 5 * 60 * 1000);
@@ -22548,16 +22552,21 @@ async function enviarRecordatoriosVacaciones(env, { soloId } = {}) {
   const hoy = ahora.toLocaleDateString("en-CA", { timeZone: "Europe/Madrid" });
   const hora = Number(ahora.toLocaleString("en-GB", { timeZone: "Europe/Madrid", hour: "2-digit", hour12: false }).slice(0, 2)) % 24;
   const d = await stub.fetch("https://do/vacaciones").then((r) => r.json());
-  if (!soloId && (hoy.slice(0, 4) !== String(d.anio) || !FECHAS_RECORDATORIO_VAC.includes(hoy.slice(5)) || hora < 9)) return { ok: true, hoyNo: true };
+  // Además de las fechas fijas: a quien tenga días del año anterior sin pedir,
+  // 30 y 7 días antes de su fecha límite.
+  const avisoAnt = (t) => t.saldo && t.saldo.antQuedan > 0 && t.saldo.lim && (hoy === restarDias(t.saldo.lim, 30) || hoy === restarDias(t.saldo.lim, 7));
+  const fechaFija = hoy.slice(0, 4) === String(d.anio) && FECHAS_RECORDATORIO_VAC.includes(hoy.slice(5));
+  if (!soloId && (hora < 9 || (!fechaFija && !d.trabajadores.some(avisoAnt)))) return { ok: true, hoyNo: true };
   if (!d.origen) return { ok: false, error: "Abre una vez Personal › Vacaciones en la app para que sepa su dirección." };
   const resultados = [];
   for (const t of d.trabajadores) {
     if (!t.activo || (soloId && t.id !== soloId)) continue;
+    if (!soloId && !fechaFija && !avisoAnt(t)) continue;
     const ya = ((d.avisosEnviados || {})[t.id] || []).some((a) => a.fecha === hoy && a.ok && !a.manual);
     if (!soloId && ya) continue;
-    const sinPedir = t.diasElegir - t.usados;
+    const sinPedir = t.saldo ? t.saldo.quedan : t.diasElegir - t.usados;
     if (sinPedir <= 0) { resultados.push({ nombre: t.nombre, omitido: "no le quedan días sin pedir" }); continue; }
-    const { asunto, texto } = textoRecordatorioVac({ nombre: t.nombre, anio: d.anio, sinPedir, pendientes: t.pendientes, enlace: d.origen + "/vacaciones/" + t.token, fecha: hoy });
+    const { asunto, texto } = textoRecordatorioVac({ nombre: t.nombre, anio: d.anio, sinPedir, pendientes: t.pendientes, enlace: d.origen + "/vacaciones/" + t.token, fecha: hoy, antQuedan: t.saldo ? t.saldo.antQuedan : 0, lim: t.saldo ? t.saldo.lim : "" });
     const r = await llamarScriptVacaciones(env, { para: claveVac(t.nombre), asunto, texto });
     await stub.fetch("https://do/vacaciones/aviso-enviado", { method: "POST", body: JSON.stringify({ trabajadorId: t.id, fecha: hoy, manual: !!soloId, ok: !!r.ok && !r.omitido, error: r.ok ? (r.omitido ? "sin email en el script" : null) : r.error }) });
     resultados.push({ nombre: t.nombre, ok: !!r.ok && !r.omitido, error: r.ok ? (r.omitido ? "No tiene email puesto en el script de Google." : null) : r.error });

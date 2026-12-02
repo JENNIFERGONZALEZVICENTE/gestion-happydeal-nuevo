@@ -35,15 +35,33 @@ export const FECHAS_RECORDATORIO_VAC = ["05-03", "06-01", "07-01", "09-01", "10-
 // Clave del trabajador en el Apps Script (acción "vacaciones-aviso", emails fijos allí).
 export const claveVac = (nombre) => String(nombre || "").trim().split(/\s+/)[0].normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase();
 
-export function textoRecordatorioVac({ nombre, anio, sinPedir, pendientes, enlace, fecha }) {
+// Días del año anterior (Jennifer, 2026-12-02: Jonathan tiene 7 de 2026 sin
+// disfrutar, con un plazo máximo). Cada trabajador puede tener diasAnterior y
+// limiteAnterior (YYYY-MM-DD). Los días pedidos hasta esa fecha gastan primero
+// los del año anterior; pasada la fecha, los que no se pidieron se pierden.
+// La página del trabajador lleva una copia de esta cuenta (función saldo()).
+export function saldoVac(t, dias, hoy) {
+  const ant = Math.max(0, Number(t.diasAnterior) || 0), lim = ant ? t.limiteAnterior || "" : "";
+  const antUsados = Math.min(ant, dias.filter((d) => !lim || d <= lim).length);
+  const delAnio = dias.length - antUsados;
+  const caducado = !!lim && !!hoy && hoy > lim;
+  const antDisp = caducado ? antUsados : ant;
+  return { ant, lim, antUsados, antQuedan: antDisp - antUsados, antCaducados: ant - antDisp, delAnio, total: t.diasElegir + antDisp, quedan: t.diasElegir + antDisp - dias.length, valido: delAnio <= t.diasElegir };
+}
+
+export function textoRecordatorioVac({ nombre, anio, sinPedir, pendientes, enlace, fecha, antQuedan, lim }) {
   const final = fecha >= anio + "-12-01";
+  const avisoAnt = antQuedan > 0 && lim;
   const asunto = final
     ? "⚠ Te quedan " + sinPedir + " días de vacaciones de " + anio + " sin coger"
-    : "Recordatorio: te quedan " + sinPedir + " días de vacaciones de " + anio;
+    : avisoAnt && fecha >= restarDias(lim, 31)
+      ? "⚠ Tienes " + antQuedan + " días de vacaciones de " + (anio - 1) + " que caducan el " + fechaCorta(lim)
+      : "Recordatorio: te quedan " + sinPedir + " días de vacaciones de " + anio;
   const texto = "Hola, " + nombre + ":\n\n"
-    + "Te quedan " + sinPedir + (sinPedir === 1 ? " día laborable" : " días laborables") + " de vacaciones de " + anio + " sin pedir"
+    + "Te quedan " + sinPedir + (sinPedir === 1 ? " día laborable" : " días laborables") + " de vacaciones sin pedir"
     + (pendientes ? " (y " + pendientes + (pendientes === 1 ? " día pedido" : " días pedidos") + " pendientes de aprobar)" : "") + ".\n\n"
-    + "Las vacaciones hay que disfrutarlas dentro del año: los días que no se cojan antes del 31 de diciembre de " + anio + " se pierden y no se pueden pagar.\n\n"
+    + (avisoAnt ? "De ellos, " + antQuedan + (antQuedan === 1 ? " es un día pendiente" : " son días pendientes") + " de " + (anio - 1) + ": tienes que cogerlos como muy tarde el " + fechaCorta(lim) + ". Los que no se cojan antes de esa fecha se pierden.\n\n" : "")
+    + "Las vacaciones hay que disfrutarlas dentro del año: los días de " + anio + " que no se cojan antes del 31 de diciembre de " + anio + " se pierden y no se pueden pagar.\n\n"
     + "Pídelos desde tu enlace personal:\n" + enlace + "\n\n"
     + "Un saludo,\nGlobal Happy Deal";
   return { asunto, texto };
@@ -51,6 +69,7 @@ export function textoRecordatorioVac({ nombre, anio, sinPedir, pendientes, enlac
 
 const iso = (d) => d.toISOString().slice(0, 10);
 const diaUTC = (s) => new Date(s + "T12:00:00Z");
+export function restarDias(s, n) { const d = diaUTC(s); d.setUTCDate(d.getUTCDate() - n); return iso(d); }
 
 // Días laborables que gasta una solicitud: lunes a viernes, sin festivos ni
 // vacaciones obligatorias (esas ya están descontadas del saldo).
@@ -141,6 +160,7 @@ label.op{display:flex;align-items:center;gap:6px;font-size:14px;color:#1f2a37;ma
 </style></head><body><div class="wrap">
 <h1>Mis vacaciones y permisos ${ANIO_VAC}</h1><div class="sub" id="hola">Cargando…</div>
 <div class="card"><div class="saldo"><div><b id="s-total">–</b><span>días a elegir</span></div><div><b id="s-usados">–</b><span>pedidos / aprobados</span></div><div class="ok"><b id="s-quedan">–</b><span>te quedan</span></div></div>
+<div id="s-ant" class="aviso" style="display:none;margin-top:10px"></div>
 <div style="font-size:12px;color:#64748b;margin-top:8px">Días laborables (lunes a viernes). Los 9 días de vacaciones obligatorias de la empresa ya están descontados.</div></div>
 <div class="card" style="padding:12px 16px"><label style="margin-top:0">¿Qué quieres solicitar?</label><select id="tipo-sol"><option value="vac">SOLICITUD VACACIONES</option><option value="med">SOLICITUD PERMISO POR ASISTENCIA SANITARIA</option><option value="otra">OTRO TIPO DE SOLICITUDES</option></select></div>
 <div class="card" id="card-otra" style="display:none"><b>Otro tipo de solicitudes</b>
@@ -172,6 +192,14 @@ const Y = ${ANIO_VAC};
 let datos = null;
 const iso = d => d.toISOString().slice(0, 10);
 const fc = s => s.split("-").reverse().join("/");
+const HOY = new Date().toLocaleDateString("en-CA");
+// Copia de saldoVac() del servidor.
+function saldo(dias) {
+  const ant = Math.max(0, Number(datos.diasAnterior) || 0), lim = ant ? datos.limiteAnterior || "" : "";
+  const antUsados = Math.min(ant, dias.filter(d => !lim || d <= lim).length);
+  const delAnio = dias.length - antUsados, antDisp = lim && HOY > lim ? antUsados : ant;
+  return { ant, lim, antUsados, antQuedan: antDisp - antUsados, antCaducados: ant - antDisp, delAnio, total: datos.diasElegir + antDisp, quedan: datos.diasElegir + antDisp - dias.length, valido: delAnio <= datos.diasElegir };
+}
 function laborables(a, b) { const out = []; if (!a || !b || b < a) return out; for (let d = new Date(a + "T12:00:00Z"); iso(d) <= b; d.setUTCDate(d.getUTCDate() + 1)) { const s = iso(d), w = d.getUTCDay(); if (w && w !== 6 && !FEST[s] && !OBLIG.includes(s)) out.push(s); } return out; }
 async function cargar() {
   const r = await fetch("/api/vac/" + TOKEN, { cache: "no-store" }).then(x => x.json()).catch(() => null);
@@ -180,9 +208,15 @@ async function cargar() {
 }
 function pintar() {
   document.getElementById("hola").textContent = "Hola, " + datos.nombre + ". Pide aquí tus vacaciones, permisos y cualquier otra solicitud; Jennifer te la aprueba.";
-  document.getElementById("s-total").textContent = datos.diasElegir;
+  const sv = saldo(datos.diasVac || []);
+  document.getElementById("s-total").textContent = sv.total;
   document.getElementById("s-usados").textContent = datos.usados;
-  document.getElementById("s-quedan").textContent = datos.diasElegir - datos.usados;
+  document.getElementById("s-quedan").textContent = sv.quedan;
+  const sa = document.getElementById("s-ant");
+  sa.style.display = sv.ant ? "block" : "none";
+  if (sv.ant) sa.innerHTML = "Incluye <b>" + sv.ant + " día" + (sv.ant === 1 ? "" : "s") + " pendiente" + (sv.ant === 1 ? "" : "s") + " de " + (Y - 1) + "</b>"
+    + (sv.lim ? ", que tienes que coger como muy tarde el <b>" + fc(sv.lim) + "</b>" : "") + ". "
+    + (sv.antCaducados ? "Caducaron " + sv.antCaducados + " sin coger." : sv.antQuedan ? "Te queda" + (sv.antQuedan === 1 ? " 1" : "n " + sv.antQuedan) + " por pedir." : "Ya los tienes todos pedidos.");
   const L = datos.solicitudes.slice().sort((a, b) => b.creado.localeCompare(a.creado));
   const txt = { pendiente: "Pendiente", aprobada: "Aprobada", rechazada: "Rechazada", cancelada: "Cancelada" };
   if (L.length) document.getElementById("lista").innerHTML = L.map(s => {
@@ -219,10 +253,17 @@ function calc() {
   av.innerHTML = ""; btn.disabled = true;
   if (!a) { el.textContent = ""; return; }
   if (b < a) { el.innerHTML = '<span class="err">La fecha "hasta" es anterior a "desde".</span>'; return; }
-  const n = laborables(a, b).length, quedan = datos.diasElegir - datos.usados;
+  const nuevos = laborables(a, b), n = nuevos.length;
   if (!n) { el.innerHTML = '<span class="err">En esas fechas no hay ningún día laborable que gastar.</span>'; return; }
-  el.innerHTML = "Gastas <b>" + n + "</b> día" + (n === 1 ? "" : "s") + " laborable" + (n === 1 ? "" : "s") + ". Te quedarían <b>" + (quedan - n) + "</b>.";
-  if (n > quedan) { el.innerHTML += '<div class="err">No te quedan días suficientes.</div>'; return; }
+  const antes = saldo(datos.diasVac || []), sv = saldo((datos.diasVac || []).concat(nuevos));
+  el.innerHTML = "Gastas <b>" + n + "</b> día" + (n === 1 ? "" : "s") + " laborable" + (n === 1 ? "" : "s")
+    + (sv.antUsados > antes.antUsados ? " (" + (sv.antUsados - antes.antUsados) + " de " + (Y - 1) + ")" : "") + ". Te quedarían <b>" + sv.quedan + "</b>.";
+  if (!sv.valido) {
+    el.innerHTML += '<div class="err">' + (sv.ant && sv.lim && sv.antQuedan > 0 && nuevos.some(d => d > sv.lim)
+      ? "Los días de " + (Y - 1) + " hay que cogerlos como muy tarde el " + fc(sv.lim) + ". Para fechas posteriores no te quedan días suficientes."
+      : "No te quedan días suficientes.") + '</div>';
+    return;
+  }
   btn.disabled = false;
 }
 document.getElementById("desde").addEventListener("change", e => { const h = document.getElementById("hasta"); if (!h.value || h.value < e.target.value) h.value = e.target.value; calc(); });
