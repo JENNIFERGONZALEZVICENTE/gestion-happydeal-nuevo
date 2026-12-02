@@ -52,14 +52,15 @@ export async function llamarScriptSeur(env, accion, datos) {
 // mezclar con el del almacén (Descargas/APPS-SCRIPT-VACACIONES-Y-PERMISOS.txt).
 // Secrets del Worker: VAC_AVISO_URL, VAC_AVISO_SECRET. Los emails están fijos
 // en el script: para = "GISELLE"|"JONATHAN"|"SERGIO"|"JENNIFER"|"RESPONSABLE".
-export async function llamarScriptVacaciones(env, { para, asunto, texto }) {
+// conEmpresa: también al email de empresa del trabajador (solo avisos de fichaje, script v2).
+export async function llamarScriptVacaciones(env, { para, asunto, texto, conEmpresa }) {
   if (!env.VAC_AVISO_URL || !env.VAC_AVISO_SECRET) return { ok: false, error: "sin_configurar" };
   try {
     let res = await fetch(env.VAC_AVISO_URL, {
       method: "POST",
       headers: { "content-type": "application/json" },
       redirect: "manual",
-      body: JSON.stringify({ secreto: env.VAC_AVISO_SECRET, accion: "vacaciones-aviso", para, asunto, texto }),
+      body: JSON.stringify({ secreto: env.VAC_AVISO_SECRET, accion: "vacaciones-aviso", para, asunto, texto, conEmpresa: !!conEmpresa }),
     });
     const destino = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
     if (destino) res = await fetch(destino);

@@ -1,5 +1,6 @@
 import { montanaPendiente } from "./cp-montana.js";
 import { CALENDARIOS, ANIO_VAC, TRABAJADORES_INICIALES, diasLaborables, avisosConvenio, fechaCorta, saldoVac } from "./vacaciones.js";
+import { TIPOS_FICHAJE, ahoraMadrid, validos, siguientesFichajes, minutosDia, minutosTeoricos, horarioDe, horasAvisoFichaje, resumenMes, paginaInformeFichajes, csvFichajes } from "./fichajes.js";
 // Token del enlace personal de vacaciones: 24 caracteres hex.
 const tokenVac = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
 import { enviarReservaAlmacen, bultosPorUnidad, lineaTextoReserva, referenciaPedidoAlmacen } from "./avisos-almacen.js";
@@ -1988,13 +1989,28 @@ export class OrdersStore {
           v = { trabajadores: TRABAJADORES_INICIALES.map((nombre) => ({ id: crypto.randomUUID(), nombre, token: tokenVac(), activo: true, diasElegir: CALENDARIOS[ANIO_VAC].diasElegir })), solicitudes: [] };
           await this.state.storage.put("vacaciones", v);
         }
+        // Fichajes (2026-12-02): fichan Giselle, Jonathan y Sergio (Jennifer no).
+        if (v.trabajadores.some((t) => t.ficha === undefined)) {
+          v.trabajadores.forEach((t) => { if (t.ficha === undefined) t.ficha = !/^jennifer/i.test(t.nombre || ""); });
+          await this.state.storage.put("vacaciones", v);
+        }
+        // Giselle: 5 h diarias, de 9:00 a 14:00, sin comida (Jennifer, 2026-12-02).
+        if (!v.horariosIniciales) {
+          const g = v.trabajadores.find((t) => /^giselle/i.test(t.nombre || ""));
+          if (g && !g.horario) g.horario = { lj: 300, v: 300, comida: false, entrada: "09:00", salidaLJ: "14:00", salidaV: "14:00" };
+          v.horariosIniciales = true;
+          await this.state.storage.put("vacaciones", v);
+        }
         return v;
       };
+      const claveMes = (fecha) => "fichajes:" + String(fecha).slice(0, 7);
+      const cargarMes = async (fecha) => (await this.state.storage.get(claveMes(fecha))) || [];
+      const equiposVac = async () => (await this.state.storage.get("fichajesEquipos")) || [];
       const diasDe = (v, tid) => v.solicitudes.filter((s) => s.trabajadorId === tid && (!s.tipo || s.tipo === "vacaciones") && (s.estado === "pendiente" || s.estado === "aprobada") && s.anio === ANIO_VAC).flatMap((s) => s.dias);
       const usadosDe = (v, tid) => diasDe(v, tid).length;
       const hoyVac = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Madrid" });
       const quedanDe = (v, t) => saldoVac(t, diasDe(v, t.id), hoyVac()).quedan;
-      const vistaTrabajador = (v, t) => ({ ok: true, nombre: t.nombre, diasElegir: t.diasElegir, diasAnterior: t.diasAnterior || 0, limiteAnterior: t.limiteAnterior || "", diasVac: diasDe(v, t.id), usados: usadosDe(v, t.id), solicitudes: v.solicitudes.filter((s) => s.trabajadorId === t.id && (s.anio === ANIO_VAC || s.tipo === "medico" || s.tipo === "otra")).map(({ id, tipo, desde, hasta, dias, horaDesde, horaHasta, paraQuien, justificante, estado, motivo, creado, nota }) => ({ id, tipo: tipo || "vacaciones", desde, hasta, dias, horaDesde, horaHasta, paraQuien, nota: tipo === "otra" ? nota : undefined, justificante: justificante ? justificante.nombre : null, estado, motivo: estado === "pendiente" ? "" : motivo || "", creado })) });
+      const vistaTrabajador = (v, t) => ({ ok: true, nombre: t.nombre, diasElegir: t.diasElegir, diasAnterior: t.diasAnterior || 0, limiteAnterior: t.limiteAnterior || "", diasVac: diasDe(v, t.id), usados: usadosDe(v, t.id), ficha: !!t.ficha, solicitudes: v.solicitudes.filter((s) => s.trabajadorId === t.id && (s.anio === ANIO_VAC || s.tipo === "medico" || s.tipo === "otra" || s.tipo === "fichaje")).map(({ id, tipo, desde, hasta, dias, horaDesde, horaHasta, paraQuien, tipoFichaje, justificante, estado, motivo, creado, nota }) => ({ id, tipo: tipo || "vacaciones", desde, hasta, dias, horaDesde, horaHasta, paraQuien, tipoFichaje, nota: tipo === "otra" || tipo === "fichaje" ? nota : undefined, justificante: justificante ? justificante.nombre : null, estado, motivo: estado === "pendiente" ? "" : motivo || "", creado })) });
       const porToken = (v, token) => v.trabajadores.find((t) => t.activo && t.token === String(token || ""));
       const v = await cargarVac();
       // --- Trabajador (con su token) ---
@@ -2007,6 +2023,23 @@ export class OrdersStore {
         const t = porToken(v, d.token);
         if (!t) return Response.json({ ok: false, error: "Enlace no válido." }, { status: 404 });
         const re = /^\d{4}-\d{2}-\d{2}$/;
+        // Corrección de fichaje: DESACTIVADA (Jennifer, 2026-12-02: "no quiero que se pueda
+        // modificar ningún registro por parte de los trabajadores, se ficha y se ficha").
+        // Se deja el código por si algún día lo quiere activar.
+        if (d.tipo === "fichaje") return Response.json({ ok: false, error: "Los fichajes no se pueden modificar." }, { status: 400 });
+        if (d.tipo === "fichaje-desactivado") {
+          const fecha = String(d.desde || ""), hora = String(d.horaDesde || ""), hoy = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Madrid" });
+          if (!t.ficha) return Response.json({ ok: false, error: "No tienes fichaje." }, { status: 400 });
+          if (!re.test(fecha) || fecha > hoy) return Response.json({ ok: false, error: "Elige el día (hoy o antes)." }, { status: 400 });
+          if (fecha < new Date(Date.now() - 31 * 864e5).toISOString().slice(0, 10)) return Response.json({ ok: false, error: "Esa fecha es demasiado antigua: habla con Jennifer." }, { status: 400 });
+          if (!/^\d{2}:\d{2}$/.test(hora)) return Response.json({ ok: false, error: "Pon la hora." }, { status: 400 });
+          if (!TIPOS_FICHAJE[d.tipoFichaje]) return Response.json({ ok: false, error: "Elige qué fichaje falta." }, { status: 400 });
+          if (!String(d.nota || "").trim()) return Response.json({ ok: false, error: "Explica qué pasó." }, { status: 400 });
+          const s = { id: crypto.randomUUID(), tipo: "fichaje", trabajadorId: t.id, anio: Number(fecha.slice(0, 4)), desde: fecha, hasta: fecha, dias: [], horaDesde: hora, tipoFichaje: d.tipoFichaje, nota: String(d.nota).trim().slice(0, 500), avisos: [], estado: "pendiente", creado: new Date().toISOString() };
+          v.solicitudes.push(s);
+          await this.state.storage.put("vacaciones", v);
+          return Response.json({ ok: true, solicitud: s, nombre: t.nombre, quedan: quedanDe(v, t), datos: vistaTrabajador(v, t) });
+        }
         // Permiso de médico: propio o de hijo/a menor de 16 (no gasta vacaciones).
         // "Otro tipo de solicitudes": texto libre (llegar tarde, salir antes…), horas opcionales.
         if (d.tipo === "medico" || d.tipo === "otra") {
@@ -2084,7 +2117,7 @@ export class OrdersStore {
         const origen = url.searchParams.get("origen");
         if (origen && /^https:\/\//.test(origen) && v.origen !== origen) { v.origen = origen; await this.state.storage.put("vacaciones", v); }
         const pendDe = (tid) => v.solicitudes.filter((s) => s.trabajadorId === tid && s.estado === "pendiente" && s.anio === ANIO_VAC).reduce((n, s) => n + s.dias.length, 0);
-        return Response.json({ anio: ANIO_VAC, calendario: CALENDARIOS[ANIO_VAC], origen: v.origen || null, avisosEnviados: v.avisosEnviados || {}, trabajadores: v.trabajadores.map((t) => ({ ...t, usados: usadosDe(v, t.id), pendientes: pendDe(t.id), saldo: saldoVac(t, diasDe(v, t.id), hoyVac()) })), solicitudes: v.solicitudes });
+        return Response.json({ anio: ANIO_VAC, calendario: CALENDARIOS[ANIO_VAC], origen: v.origen || null, avisosEnviados: v.avisosEnviados || {}, trabajadores: v.trabajadores.map((t) => ({ ...t, usados: usadosDe(v, t.id), pendientes: pendDe(t.id), horarioEf: horarioDe(t), saldo: saldoVac(t, diasDe(v, t.id), hoyVac()) })), solicitudes: v.solicitudes });
       }
       if (url.pathname === "/vacaciones/aviso-enviado" && request.method === "POST") {
         const d = await request.json();
@@ -2099,7 +2132,15 @@ export class OrdersStore {
         const d = await request.json();
         const s = v.solicitudes.find((x) => x.id === d.id);
         if (!s || !["aprobada", "rechazada", "pendiente"].includes(d.estado)) return Response.json({ ok: false, error: "Solicitud no encontrada." }, { status: 404 });
+        const antes = s.estado;
         s.estado = d.estado; s.motivo = String(d.motivo || "").trim().slice(0, 500); s.resueltoPor = d.usuario || null; s.resuelto = new Date().toISOString();
+        // Corrección de fichaje: al aprobarla se añade el fichaje; si se deshace, queda anulado (nunca se borra).
+        if (s.tipo === "fichaje" && antes !== s.estado && (antes === "aprobada" || s.estado === "aprobada")) {
+          const regs = await cargarMes(s.desde);
+          if (s.estado === "aprobada") regs.push({ id: crypto.randomUUID(), trabajadorId: s.trabajadorId, tipo: s.tipoFichaje, fecha: s.desde, hora: s.horaDesde + ":00", origen: "correccion", solicitudId: s.id, aprobadoPor: d.usuario || null, creado: new Date().toISOString() });
+          else regs.filter((r) => r.solicitudId === s.id && !r.anulado).forEach((r) => { r.anulado = { cuando: new Date().toISOString(), por: d.usuario || null }; });
+          await this.state.storage.put(claveMes(s.desde), regs);
+        }
         await this.state.storage.put("vacaciones", v);
         return Response.json({ ok: true, solicitud: s });
       }
@@ -2117,8 +2158,126 @@ export class OrdersStore {
         if (d.limiteAnterior !== undefined) t.limiteAnterior = /^\d{4}-\d{2}-\d{2}$/.test(String(d.limiteAnterior)) ? String(d.limiteAnterior) : "";
         if (d.nuevoEnlace) t.token = tokenVac();
         if (d.activo !== undefined) t.activo = !!d.activo;
+        if (d.ficha !== undefined) t.ficha = !!d.ficha;
+        // Horario para fichajes: { lj, v (minutos), comida, entrada, salidaLJ, salidaV }.
+        if (d.horario && typeof d.horario === "object") {
+          const h = Object.assign({}, horarioDe(t)), rh = /^\d{2}:\d{2}$/;
+          ["lj", "v"].forEach((k) => { if (d.horario[k] !== undefined && Number.isFinite(Number(d.horario[k]))) h[k] = Math.max(0, Math.min(720, Math.round(Number(d.horario[k])))); });
+          ["entrada", "salidaLJ", "salidaV", "comidaDesde", "comidaHasta"].forEach((k) => { if (rh.test(String(d.horario[k] || ""))) h[k] = d.horario[k]; });
+          if (d.horario.comida !== undefined) h.comida = !!d.horario.comida;
+          t.horario = h;
+        }
         await this.state.storage.put("vacaciones", v);
         return Response.json({ ok: true, trabajador: t });
+      }
+      // --- Fichajes ---
+      const equipoDe = (lista, hash) => (hash ? lista.find((e) => e.activo && e.hash === hash) : null) || null;
+      if (url.pathname === "/vacaciones/fichaje-estado" && request.method === "GET") {
+        const t = porToken(v, url.searchParams.get("token"));
+        if (!t) return Response.json({ ok: false }, { status: 404 });
+        const e = equipoDe(await equiposVac(), url.searchParams.get("equipo"));
+        const { fecha } = ahoraMadrid();
+        const hoy = validos((await cargarMes(fecha)).filter((r) => r.trabajadorId === t.id && r.fecha === fecha));
+        return Response.json({ ok: true, ficha: !!t.ficha, equipo: e ? e.nombre : null, fecha, hoy: hoy.map(({ tipo, hora, origen }) => ({ tipo, hora, origen })), comida: horarioDe(t).comida, siguientes: siguientesFichajes(hoy, horarioDe(t).comida), minutos: minutosDia(hoy).minutos });
+      }
+      if (url.pathname === "/vacaciones/fichar" && request.method === "POST") {
+        const d = await request.json();
+        const t = porToken(v, d.token);
+        if (!t || !t.ficha) return Response.json({ ok: false, error: "Enlace no válido." }, { status: 404 });
+        const e = equipoDe(await equiposVac(), d.equipo);
+        if (!e) return Response.json({ ok: false, error: "Este ordenador no está autorizado para fichar. Ficha desde tu ordenador de la nave." }, { status: 403 });
+        const { fecha, hora } = ahoraMadrid();
+        const regs = await cargarMes(fecha);
+        const hoy = regs.filter((r) => r.trabajadorId === t.id && r.fecha === fecha);
+        if (!siguientesFichajes(hoy, horarioDe(t).comida).includes(d.tipo)) return Response.json({ ok: false, error: "Ese fichaje no toca ahora. Recarga la página." }, { status: 400 });
+        // Doble clic: dos fichajes en menos de 1 minuto no.
+        const ult = validos(hoy).slice(-1)[0];
+        if (ult && ult.hora.slice(0, 5) === hora.slice(0, 5) && ult.tipo === d.tipo) return Response.json({ ok: false, error: "Ya está fichado." }, { status: 400 });
+        regs.push({ id: crypto.randomUUID(), trabajadorId: t.id, tipo: d.tipo, fecha, hora, origen: "fichaje", equipoId: e.id, ip: String(d.ip || "").slice(0, 45), creado: new Date().toISOString() });
+        await this.state.storage.put(claveMes(fecha), regs);
+        e.ultimoUso = new Date().toISOString();
+        const lista = await equiposVac(); const ee = lista.find((x) => x.id === e.id); if (ee) { ee.ultimoUso = e.ultimoUso; await this.state.storage.put("fichajesEquipos", lista); }
+        return Response.json({ ok: true, nombre: t.nombre, tipo: d.tipo, hora });
+      }
+      // A quién le falta un fichaje (para el email "Has olvidado fichar").
+      if (url.pathname === "/vacaciones/fichaje-olvidos" && request.method === "GET") {
+        const hora = Number(url.searchParams.get("hora"));
+        const { fecha } = ahoraMadrid();
+        const viernes = new Date(fecha + "T12:00:00Z").getUTCDay() === 5;
+        const regs = await cargarMes(fecha);
+        const av = ((await this.state.storage.get("fichajesAvisos")) || {})[fecha] || {};
+        const lista = [];
+        for (const t of v.trabajadores.filter((x) => x.ficha && x.activo)) {
+          const h = horarioDe(t);
+          const vac = new Set(v.solicitudes.filter((s) => s.trabajadorId === t.id && s.estado === "aprobada" && (!s.tipo || s.tipo === "vacaciones")).flatMap((s) => s.dias));
+          if (!minutosTeoricos(fecha, vac, h)) continue;
+          const hoy = validos(regs.filter((r) => r.trabajadorId === t.id && r.fecha === fecha));
+          const ultimo = hoy.length ? hoy[hoy.length - 1].tipo : null;
+          const tipos = hoy.map((r) => r.tipo);
+          const avisos = horasAvisoFichaje(h, viernes);
+          // Solo lo que toca: a partir de su hora y como mucho 3 h después (no avisos de madrugada).
+          const toca = (cual) => avisos[cual] !== undefined && hora >= avisos[cual] && hora <= Math.min(23, avisos[cual] + 3) && !(av[t.id] && av[t.id][cual] && av[t.id][cual].ok);
+          let cual = null;
+          if (toca("entrada") && !hoy.length) cual = "entrada";
+          else if (toca("salida-comida") && ultimo === "entrada" && !tipos.includes("salida-comida")) cual = "salida-comida";
+          else if (toca("vuelta-comida") && ultimo === "salida-comida") cual = "vuelta-comida";
+          else if (toca("salida") && hoy.length && ultimo !== "salida") cual = "salida";
+          if (cual) lista.push({ id: t.id, nombre: t.nombre, token: t.token, cual });
+        }
+        return Response.json({ ok: true, origen: v.origen || null, lista });
+      }
+      if (url.pathname === "/vacaciones/fichaje-olvido-enviado" && request.method === "POST") {
+        const d = await request.json();
+        const todo = (await this.state.storage.get("fichajesAvisos")) || {};
+        const dia = todo[d.fecha] = todo[d.fecha] || {};
+        (dia[d.trabajadorId] = dia[d.trabajadorId] || {})[d.cual] = { ok: !!d.ok, error: d.error || null, cuando: new Date().toISOString() };
+        const limite = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
+        Object.keys(todo).forEach((k) => { if (k < limite) delete todo[k]; });
+        await this.state.storage.put("fichajesAvisos", todo);
+        return Response.json({ ok: true });
+      }
+      if (url.pathname === "/vacaciones/equipo" && request.method === "GET") {
+        const e = equipoDe(await equiposVac(), url.searchParams.get("hash"));
+        return Response.json({ ok: true, equipo: e ? { id: e.id, nombre: e.nombre } : null });
+      }
+      if (url.pathname === "/vacaciones/equipo" && request.method === "POST") {
+        const d = await request.json();
+        const lista = await equiposVac();
+        if (d.accion === "alta") {
+          if (!/^[a-f0-9]{64}$/.test(String(d.hash || ""))) return Response.json({ ok: false, error: "Datos no válidos." }, { status: 400 });
+          if (!String(d.nombre || "").trim()) return Response.json({ ok: false, error: "Pon un nombre al ordenador (p. ej. «Ordenador Giselle»)." }, { status: 400 });
+          lista.push({ id: crypto.randomUUID(), nombre: String(d.nombre).trim().slice(0, 60), hash: d.hash, activo: true, creado: new Date().toISOString(), creadoPor: d.usuario || null });
+        } else if (d.accion === "baja") {
+          const e = lista.find((x) => x.id === d.id);
+          if (e) { e.activo = false; e.baja = new Date().toISOString(); }
+        } else return Response.json({ ok: false }, { status: 400 });
+        await this.state.storage.put("fichajesEquipos", lista);
+        return Response.json({ ok: true });
+      }
+      if (url.pathname === "/vacaciones/fichajes" && request.method === "GET") {
+        const mes = /^\d{4}-\d{2}$/.test(url.searchParams.get("mes") || "") ? url.searchParams.get("mes") : ahoraMadrid().fecha.slice(0, 7);
+        const { fecha: hoyF } = ahoraMadrid();
+        const regs = await cargarMes(mes + "-01");
+        const regsHoy = mes === hoyF.slice(0, 7) ? regs : await cargarMes(hoyF);
+        const fichan = v.trabajadores.filter((t) => t.ficha);
+        const equipos = (await equiposVac()).filter((e) => e.activo).map(({ id, nombre, creado, ultimoUso }) => ({ id, nombre, creado, ultimoUso }));
+        if (url.searchParams.get("formato") === "csv") {
+          const nombres = {}; v.trabajadores.forEach((t) => { nombres[t.id] = t.nombre; });
+          return new Response(csvFichajes(regs, nombres, await equiposVac()), { headers: { "content-type": "text/csv; charset=utf-8" } });
+        }
+        const solo = url.searchParams.get("trabajador");
+        if (solo) {
+          const t = v.trabajadores.find((x) => x.id === solo);
+          if (!t) return new Response("No encontrado", { status: 404 });
+          return new Response(paginaInformeFichajes({ nombre: t.nombre, mes, horario: horarioDe(t), resumen: resumenMes({ mes, trabajador: t, registros: regs, solicitudes: v.solicitudes, hoy: hoyF }) }), { headers: { "content-type": "text/html; charset=utf-8" } });
+        }
+        return Response.json({
+          ok: true, mes, hoy: hoyF, equipos,
+          trabajadores: fichan.map((t) => {
+            const deHoy = validos(regsHoy.filter((r) => r.trabajadorId === t.id && r.fecha === hoyF));
+            return { id: t.id, nombre: t.nombre, hoy: deHoy.map(({ tipo, hora, origen }) => ({ tipo, hora, origen })), minutosHoy: minutosDia(deHoy).minutos, resumen: resumenMes({ mes, trabajador: t, registros: regs, solicitudes: v.solicitudes, hoy: hoyF }) };
+          }),
+        });
       }
       return Response.json({ ok: false }, { status: 404 });
     }

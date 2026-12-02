@@ -159,6 +159,9 @@ label.op{display:flex;align-items:center;gap:6px;font-size:14px;color:#1f2a37;ma
 .ley{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;margin-bottom:8px}.ley i{display:inline-block;width:11px;height:11px;border-radius:2px;vertical-align:-1px;margin-right:4px}
 </style></head><body><div class="wrap">
 <h1>Mis vacaciones y permisos ${ANIO_VAC}</h1><div class="sub" id="hola">Cargando…</div>
+<div class="card" id="card-fich" style="display:none;border:2px solid #1f3a5f"><div style="display:flex;justify-content:space-between;align-items:center"><b>⏱ Fichaje de hoy</b><span id="f-reloj" style="font-size:22px;font-weight:700;color:#1f3a5f"></span></div>
+<div id="f-hoy" style="font-size:14px;margin-top:6px"></div><div id="f-botones"></div><div id="f-msg"></div>
+<div style="font-size:12px;color:#64748b;margin-top:8px">Solo se puede fichar desde tu ordenador de la nave. Los fichajes no se pueden cambiar: comprueba antes de pulsar.</div></div>
 <div class="card"><div class="saldo"><div><b id="s-total">–</b><span>días a elegir</span></div><div><b id="s-usados">–</b><span>pedidos / aprobados</span></div><div class="ok"><b id="s-quedan">–</b><span>te quedan</span></div></div>
 <div id="s-ant" class="aviso" style="display:none;margin-top:10px"></div>
 <div style="font-size:12px;color:#64748b;margin-top:8px">Días laborables (lunes a viernes). Los 9 días de vacaciones obligatorias de la empresa ya están descontados.</div></div>
@@ -323,6 +326,44 @@ document.getElementById("lista").addEventListener("change", async e => {
   if (!r || !r.ok) { lab.firstChild.textContent = "📎 Subir justificante (foto o PDF)"; alert((r && r.error) || "No se pudo subir. Inténtalo otra vez."); return; }
   datos = r.datos; pintar();
 });
+// Fichaje (2026-12-02): solo desde ordenadores autorizados; no se puede cambiar.
+const FT = { entrada: "Entrada", "salida-comida": "Salida a comer", "vuelta-comida": "Vuelta de comer", salida: "Salida" };
+const FC = { entrada: "#16a34a", "salida-comida": "#d97706", "vuelta-comida": "#2563eb", salida: "#b91c1c" };
+let fich = null;
+function reloj() { document.getElementById("f-reloj").textContent = new Date().toLocaleTimeString("es-ES", { timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit" }); }
+async function cargarFichaje() {
+  const r = await fetch("/api/vac/" + TOKEN + "/fichaje", { cache: "no-store" }).then(x => x.json()).catch(() => null);
+  if (!r || !r.ok || !r.ficha) return;
+  fich = r; document.getElementById("card-fich").style.display = "block"; reloj(); pintarFichaje();
+}
+function pintarFichaje() {
+  const r = fich, hm = m => Math.floor(m / 60) + " h " + String(m % 60).padStart(2, "0") + " min";
+  document.getElementById("f-hoy").innerHTML = r.hoy.length
+    ? r.hoy.map(x => '<div>✔ ' + FT[x.tipo] + ': <b>' + x.hora.slice(0, 5) + '</b></div>').join("") + (r.minutos ? '<div style="color:#64748b;font-size:13px;margin-top:4px">Llevas ' + hm(r.minutos) + ' trabajadas hoy.</div>' : "")
+    : '<div style="color:#64748b">Todavía no has fichado hoy.</div>';
+  const viernes = new Date(r.fecha + "T12:00:00Z").getUTCDay() === 5;
+  const sig = r.siguientes.filter(t => !((viernes || r.comida === false) && t === "salida-comida"));
+  document.getElementById("f-botones").innerHTML = !r.equipo
+    ? '<div class="aviso" style="margin-top:10px">Este ordenador no está autorizado para fichar. Ficha desde tu ordenador de la nave.</div>'
+    : '<div class="fila">' + sig.map(t => '<div><button data-fichar="' + t + '" style="background:' + FC[t] + ';font-size:17px;padding:14px">' + FT[t] + '</button></div>').join("") + '</div>';
+}
+document.getElementById("f-botones").addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b || !b.dataset.fichar) return;
+  const msg = document.getElementById("f-msg");
+  if (b.dataset.armado !== "1") {
+    document.querySelectorAll("#f-botones button").forEach(x => { x.dataset.armado = ""; x.textContent = FT[x.dataset.fichar]; });
+    b.dataset.armado = "1"; b.textContent = "¿Fichar " + FT[b.dataset.fichar].toUpperCase() + "? Pulsa otra vez";
+    setTimeout(() => { if (b.dataset.armado === "1") { b.dataset.armado = ""; b.textContent = FT[b.dataset.fichar]; } }, 6000);
+    return;
+  }
+  b.disabled = true; msg.innerHTML = "";
+  const r = await fetch("/api/vac/" + TOKEN + "/fichar", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tipo: b.dataset.fichar }) }).then(x => x.json()).catch(() => null);
+  if (!r || !r.ok) { msg.innerHTML = '<div class="err">' + ((r && r.error) || "No se pudo fichar. Inténtalo otra vez.") + '</div>'; b.disabled = false; b.dataset.armado = ""; b.textContent = FT[b.dataset.fichar]; return; }
+  msg.innerHTML = '<div class="okmsg">✔ ' + FT[r.tipo] + ' fichada a las ' + r.hora.slice(0, 5) + '.</div>';
+  await cargarFichaje();
+});
+setInterval(() => { if (fich) reloj(); }, 15000);
+cargarFichaje();
 document.getElementById("lista").addEventListener("click", async e => {
   const id = e.target.dataset && e.target.dataset.cancelar; if (!id) return;
   e.target.disabled = true;

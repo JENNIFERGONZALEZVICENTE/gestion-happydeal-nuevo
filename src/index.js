@@ -8,6 +8,7 @@ import { LOGO_PRESUPUESTO_PNG_BASE64 } from "./presupuesto-logo.js";
 import { PLANTILLA_MATERIAL_SEUR_B64, PLANTILLA_MATERIAL_SEUR_NOMBRE } from "./plantilla-material-seur.js";
 import { paginaPresupuesto, paginaNoDisponible, elegirResena, resenasDeHtml } from "./presupuesto-publico.js";
 import { paginaVacaciones, paginaVacNoDisponible, fechaCorta as fechaVac, VAC_AVISO_PARA, FECHAS_RECORDATORIO_VAC, claveVac, textoRecordatorioVac, textoJustificanteVac, restarDias } from "./vacaciones.js";
+import { TIPOS_FICHAJE, hashEquipo, tokenEquipoDeCookie, cookieEquipo } from "./fichajes.js";
 
 // Interruptor de Fase 2 de cada "marketplace" (Carrefour, Jennifer,
 // 2026-09-17, activado parcialmente 2026-09-19; generalizado el mismo día
@@ -3264,7 +3265,14 @@ ${ventas ? "<script>window.MODO_VENTAS = true;</script>" : ""}
 <div id="view-vacaciones" style="display:none">
   <div style="padding:1rem 2rem">
     <div id="vac-pendientes"></div>
-    <h3 style="margin:18px 0 8px">Trabajadores y enlaces</h3>
+    <h3 style="margin:22px 0 8px">⏱ Fichajes</h3>
+    <div id="fich-hoy"></div>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0 8px"><label style="font-size:13px">Mes <input type="month" id="fich-mes" /></label><select id="fich-trab"></select><button type="button" class="secondary" id="fich-informe">🖨 Informe para firmar</button><button type="button" class="secondary" id="fich-csv">⬇ Exportar el mes (Excel)</button></div>
+    <div id="fich-tabla"></div>
+    <h4 style="margin:16px 0 6px">Ordenadores autorizados para fichar</h4>
+    <div style="color:var(--muted);font-size:13px;margin-bottom:6px">Solo se puede fichar desde estos ordenadores. Para autorizar uno, abre el programa EN ese ordenador y pulsa «Autorizar este ordenador». Si alguien borra los datos del navegador, hay que volver a autorizarlo.</div>
+    <div id="fich-equipos"></div>
+    <h3 style="margin:22px 0 8px">Trabajadores y enlaces</h3>
     <div style="color:var(--muted);font-size:13px;margin-bottom:8px">Cada enlace es personal y solo sirve para pedir vacaciones: no da acceso a la app. Mándalo por WhatsApp.<br>Recordatorio automático por email a quien le queden días sin pedir: 3 may, 1 jun, 1 jul, 1 sep, 1 oct, 2 nov, 1 dic y 15 dic (a las 9:00).</div>
     <div id="vac-trabajadores"></div>
     <div style="margin-top:8px;display:flex;gap:8px;align-items:center"><input type="text" id="vac-nuevo-nombre" placeholder="Nombre de un trabajador nuevo" style="max-width:260px" /><button type="button" id="vac-nuevo-btn" class="secondary">＋ Añadir</button></div>
@@ -7283,7 +7291,8 @@ personalToggle.addEventListener("click", () => {
   personalListEl.classList.toggle("open");
 });
 const vacFc = s => s ? s.slice(8, 10) + "/" + s.slice(5, 7) + "/" + s.slice(0, 4) : "";
-const vacRango = s => s.tipo === "otra" ? "✏️ " + vacFc(s.desde) + (s.horaDesde || s.horaHasta ? " · " + (s.horaDesde || "") + (s.horaHasta ? "–" + s.horaHasta : "") : "") + '<div style="font-size:12px">' + escapeAttr(s.nota || "") + '</div>' : s.tipo === "medico" ?"🩺 " + vacFc(s.desde) + " · " + s.horaDesde + "–" + s.horaHasta + (s.paraQuien === "hijo" ? " (hijo/a)" : "") : vacFc(s.desde) + (s.hasta !== s.desde ? " – " + vacFc(s.hasta) : "");
+const FICH_TIPOS = { entrada: "Entrada", "salida-comida": "Salida a comer", "vuelta-comida": "Vuelta de comer", salida: "Salida" };
+const vacRango = s => s.tipo === "fichaje" ? "⏱ Corrección de fichaje · " + vacFc(s.desde) + " · <b>" + (FICH_TIPOS[s.tipoFichaje] || "") + " " + s.horaDesde + "</b>" + '<div style="font-size:12px">' + escapeAttr(s.nota || "") + '</div>' : s.tipo === "otra" ? "✏️ " + vacFc(s.desde) + (s.horaDesde || s.horaHasta ? " · " + (s.horaDesde || "") + (s.horaHasta ? "–" + s.horaHasta : "") : "") + '<div style="font-size:12px">' + escapeAttr(s.nota || "") + '</div>' : s.tipo === "medico" ?"🩺 " + vacFc(s.desde) + " · " + s.horaDesde + "–" + s.horaHasta + (s.paraQuien === "hijo" ? " (hijo/a)" : "") : vacFc(s.desde) + (s.hasta !== s.desde ? " – " + vacFc(s.hasta) : "");
 // Justificante del médico: entregado (enlace para verlo), falta o fuera de plazo (pasado el día siguiente).
 function vacJust(s) {
   if (s.tipo !== "medico" || s.estado === "rechazada" || s.estado === "cancelada") return "";
@@ -7298,7 +7307,60 @@ async function selectVacaciones() {
   document.getElementById("view-title").textContent = "Personal · Vacaciones y permisos";
   document.getElementById("view-vacaciones").style.display = "block";
   await vacCargar();
+  await fichCargar();
 }
+// Fichajes (2026-12-02).
+let fichDatos = null, fichEste = null;
+const fichH = m => (m < 0 ? "-" : "") + Math.floor(Math.abs(m) / 60) + ":" + String(Math.round(Math.abs(m) % 60)).padStart(2, "0");
+const fichHora = (regs, tipo) => { const r = regs.filter(x => x.tipo === tipo)[0]; return r ? r.hora.slice(0, 5) + (r.origen === "correccion" ? "*" : "") : '<span style="color:#cbd5e1">—</span>'; };
+async function fichCargar() {
+  const inp = document.getElementById("fich-mes");
+  if (!inp.value) inp.value = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Madrid" }).slice(0, 7);
+  try {
+    fichDatos = await (await fetch("/api/vacaciones/fichajes?mes=" + inp.value, { cache: "no-store" })).json();
+    fichEste = (await (await fetch("/api/vacaciones/equipo-este", { cache: "no-store" })).json()).equipo;
+  } catch (e) { document.getElementById("fich-hoy").innerHTML = '<div style="color:#b91c1c">No se pudieron cargar los fichajes.</div>'; return; }
+  const sel = document.getElementById("fich-trab"), prev = sel.value;
+  sel.innerHTML = fichDatos.trabajadores.map(t => '<option value="' + t.id + '">' + escapeAttr(t.nombre) + '</option>').join("");
+  if (prev && fichDatos.trabajadores.some(t => t.id === prev)) sel.value = prev;
+  fichPintar();
+}
+function fichPintar() {
+  const d = fichDatos; if (!d) return;
+  const estado = t => { const u = t.hoy.slice(-1)[0]; return !u ? '<span style="color:var(--muted)">Sin fichar</span>' : u.tipo === "salida" ? "🏠 Ha salido" : u.tipo === "salida-comida" ? "🍽 Comiendo" : '<span style="color:#15803d;font-weight:700">🟢 Trabajando</span>'; };
+  document.getElementById("fich-hoy").innerHTML = '<table class="tabla" style="border-collapse:collapse;width:100%;max-width:980px;font-size:13px"><tr style="text-align:left"><th style="padding:5px">Hoy ' + vacFc(d.hoy) + '</th><th style="padding:5px">Entrada</th><th style="padding:5px">Salida comer</th><th style="padding:5px">Vuelta comer</th><th style="padding:5px">Salida</th><th style="padding:5px">Horas</th><th style="padding:5px">Ahora</th></tr>'
+    + (d.trabajadores.length ? d.trabajadores.map(t => '<tr style="border-top:1px solid #e5e7eb"><td style="padding:5px"><b>' + escapeAttr(t.nombre) + '</b></td><td style="padding:5px">' + fichHora(t.hoy, "entrada") + '</td><td style="padding:5px">' + fichHora(t.hoy, "salida-comida") + '</td><td style="padding:5px">' + fichHora(t.hoy, "vuelta-comida") + '</td><td style="padding:5px">' + fichHora(t.hoy, "salida") + '</td><td style="padding:5px">' + (t.minutosHoy ? fichH(t.minutosHoy) : "") + '</td><td style="padding:5px">' + estado(t) + '</td></tr>').join("") : '<tr><td colspan="7" style="padding:5px;color:var(--muted)">Nadie tiene marcado «ficha» en la tabla de trabajadores.</td></tr>') + '</table>';
+  const t = d.trabajadores.find(x => x.id === document.getElementById("fich-trab").value);
+  const DS = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
+  document.getElementById("fich-tabla").innerHTML = !t ? "" : '<table style="border-collapse:collapse;width:100%;max-width:980px;font-size:12px"><tr style="text-align:left;background:#f1f5f9"><th style="padding:4px">Día</th><th style="padding:4px">Entrada</th><th style="padding:4px">Salida comer</th><th style="padding:4px">Vuelta comer</th><th style="padding:4px">Salida</th><th style="padding:4px">Horas</th><th style="padding:4px">Prevista</th><th style="padding:4px">Diferencia</th><th style="padding:4px">Observaciones</th></tr>'
+    + t.resumen.filas.map(f => { const w = new Date(f.fecha + "T12:00:00Z").getUTCDay(), dif = f.minutos - f.teoricos, finde = w === 0 || w === 6;
+      return '<tr style="border-top:1px solid #eef2f6' + (finde ? ";color:#94a3b8;background:#fafafa" : "") + '"><td style="padding:4px">' + DS[w] + " " + f.fecha.slice(8) + '</td><td style="padding:4px">' + fichHora(f.registros, "entrada") + '</td><td style="padding:4px">' + fichHora(f.registros, "salida-comida") + '</td><td style="padding:4px">' + fichHora(f.registros, "vuelta-comida") + '</td><td style="padding:4px">' + fichHora(f.registros, "salida") + '</td><td style="padding:4px">' + (f.minutos ? fichH(f.minutos) : "") + '</td><td style="padding:4px">' + (f.teoricos ? fichH(f.teoricos) : "") + '</td><td style="padding:4px;color:' + (dif < -5 ? "#b91c1c" : dif > 5 ? "#1d4ed8" : "inherit") + '">' + (f.minutos || f.teoricos ? fichH(dif) : "") + '</td><td style="padding:4px">' + f.notas.map(n => n.charAt(0) === "⚠" ? '<span style="color:#b91c1c;font-weight:600">' + escapeAttr(n) + '</span>' : escapeAttr(n)).join(" · ") + '</td></tr>'; }).join("")
+    + '<tr style="border-top:2px solid #334155;font-weight:700"><td style="padding:4px" colspan="5">Total del mes</td><td style="padding:4px">' + fichH(t.resumen.minutos) + '</td><td style="padding:4px">' + fichH(t.resumen.teoricos) + '</td><td style="padding:4px">' + fichH(t.resumen.minutos - t.resumen.teoricos) + '</td><td style="padding:4px;font-weight:400;color:var(--muted)">* = corregido a petición del trabajador</td></tr></table>';
+  document.getElementById("fich-equipos").innerHTML = (d.equipos.length ? '<table style="border-collapse:collapse;font-size:13px;margin-bottom:8px">' + d.equipos.map(e => '<tr style="border-top:1px solid #e5e7eb"><td style="padding:5px"><b>' + escapeAttr(e.nombre) + '</b>' + (fichEste && fichEste.id === e.id ? ' <span style="color:#15803d">(este ordenador)</span>' : "") + '</td><td style="padding:5px;color:var(--muted)">autorizado el ' + vacFc(e.creado.slice(0, 10)) + (e.ultimoUso ? " · último fichaje " + vacFc(e.ultimoUso.slice(0, 10)) : "") + '</td><td style="padding:5px"><button type="button" class="secondary" data-fich-baja="' + e.id + '" style="font-size:11px">Quitar</button></td></tr>').join("") + '</table>' : '<div style="color:var(--muted);font-size:13px;margin-bottom:8px">Todavía no hay ningún ordenador autorizado.</div>')
+    + (fichEste ? '<div style="font-size:13px;color:#15803d">✔ Este ordenador está autorizado (' + escapeAttr(fichEste.nombre) + ').</div>'
+      : '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input type="text" id="fich-eq-nombre" placeholder="Nombre (p. ej. Ordenador Giselle)" style="max-width:240px" /><button type="button" id="fich-autorizar">🖥 Autorizar este ordenador</button></div>');
+}
+document.getElementById("view-vacaciones").addEventListener("click", async e => {
+  const el = e.target.closest("button");
+  if (!el) return;
+  if (el.id === "fich-autorizar") {
+    const nombre = document.getElementById("fich-eq-nombre").value.trim();
+    if (!nombre) { alert("Pon un nombre al ordenador, por ejemplo «Ordenador Giselle»."); return; }
+    el.disabled = true;
+    const r = await fetch("/api/vacaciones/equipo", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ accion: "alta", nombre, usuario: currentUser || null }) }).then(x => x.json()).catch(() => null);
+    if (!r || !r.ok) { alert((r && r.error) || "No se pudo autorizar."); el.disabled = false; return; }
+    await fichCargar();
+  } else if (el.dataset.fichBaja) {
+    if (el.dataset.armado !== "1") { el.dataset.armado = "1"; el.textContent = "¿Seguro? Pulsa otra vez"; return; }
+    await fetch("/api/vacaciones/equipo", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ accion: "baja", id: el.dataset.fichBaja }) });
+    await fichCargar();
+  } else if (el.id === "fich-informe") {
+    const t = document.getElementById("fich-trab").value;
+    if (t) window.open("/api/vacaciones/fichajes?mes=" + document.getElementById("fich-mes").value + "&trabajador=" + t, "_blank");
+  } else if (el.id === "fich-csv") {
+    location.href = "/api/vacaciones/fichajes?formato=csv&mes=" + document.getElementById("fich-mes").value;
+  }
+});
 async function vacCargar() {
   try { vacDatos = await (await fetch("/api/vacaciones", { cache: "no-store" })).json(); }
   catch (e) { document.getElementById("vac-pendientes").innerHTML = '<div style="color:#b91c1c">No se pudieron cargar las vacaciones.</div>'; return; }
@@ -7331,10 +7393,10 @@ function vacPintar() {
       const coinc = ocupado(s);
       return '<div style="border:1px solid #fcd34d;background:#fffbeb;border-radius:10px;padding:10px 14px;margin-bottom:10px">'
         + '<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><div><b>' + escapeAttr(t.nombre || "?") + '</b> · ' + vacRango(s)
-        + (s.tipo === "otra" ? ' · <b>Otro tipo de solicitud</b>' : s.tipo === "medico" ? ' · <b>Asistencia sanitaria</b> ' + vacJust(s) : ' · <b>' + s.dias.length + '</b> día' + (s.dias.length === 1 ? "" : "s")
+        + (s.tipo === "fichaje" ? "" : s.tipo === "otra" ? ' · <b>Otro tipo de solicitud</b>' : s.tipo === "medico" ? ' · <b>Asistencia sanitaria</b> ' + vacJust(s) : ' · <b>' + s.dias.length + '</b> día' + (s.dias.length === 1 ? "" : "s")
         + ' <span style="color:var(--muted);font-size:12px">(le quedarían ' + (t.saldo ? t.saldo.quedan : t.diasElegir - t.usados) + ' de ' + (t.saldo ? t.saldo.total : t.diasElegir) + ')</span>') + '</div>'
         + '<span style="color:var(--muted);font-size:12px">pedida el ' + vacFc(s.creado.slice(0, 10)) + '</span></div>'
-        + (s.nota && s.tipo !== "otra" ? '<div style="font-size:13px;margin-top:4px">💬 ' + escapeAttr(s.nota) + '</div>' : "")
+        + (s.nota && s.tipo !== "otra" && s.tipo !== "fichaje" ? '<div style="font-size:13px;margin-top:4px">💬 ' + escapeAttr(s.nota) + '</div>' : "")
         + (s.avisos || []).map(a => '<div style="font-size:12px;color:#92400e;margin-top:3px">⚠ ' + escapeAttr(a) + '</div>').join("")
         + (coinc.length ? '<div style="font-size:12px;color:#b91c1c;margin-top:3px">👥 Coincide con: ' + escapeAttr(coinc.join(", ")) + '</div>' : "")
         + '<div style="display:flex;gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap"><input type="text" placeholder="Motivo (opcional, lo verá el trabajador)" data-vac-motivo="' + s.id + '" style="flex:1;min-width:200px" />'
@@ -7344,7 +7406,13 @@ function vacPintar() {
   document.getElementById("vac-trabajadores").innerHTML = '<table class="tabla" style="border-collapse:collapse;width:100%;max-width:980px"><tr style="text-align:left"><th style="padding:6px">Trabajador</th><th style="padding:6px">Días a elegir</th><th style="padding:6px">Del año anterior<div style="font-weight:400;font-size:11px;color:var(--muted)">días · coger antes del</div></th><th style="padding:6px">Pedidos / aprobados</th><th style="padding:6px">Le quedan</th><th style="padding:6px">Enlace</th><th style="padding:6px">Último recordatorio</th><th></th></tr>'
     + d.trabajadores.map(t => {
       const link = location.origin + "/vacaciones/" + t.token;
-      return '<tr style="border-top:1px solid #e5e7eb' + (t.activo ? "" : ";opacity:.5") + '"><td style="padding:6px"><b>' + escapeAttr(t.nombre) + '</b>' + (t.activo ? "" : " (enlace anulado)") + '</td>'
+      return '<tr style="border-top:1px solid #e5e7eb' + (t.activo ? "" : ";opacity:.5") + '"><td style="padding:6px"><b>' + escapeAttr(t.nombre) + '</b>' + (t.activo ? "" : " (enlace anulado)") + '<div><label style="font-size:12px;color:var(--muted)"><input type="checkbox" data-vac-ficha="' + t.id + '"' + (t.ficha ? " checked" : "") + ' /> ficha</label></div>' + (t.ficha && t.horarioEf ? (function (h) {
+          const ti = (k) => '<input type="time" value="' + h[k] + '" data-vac-hor="' + t.id + '" data-k="' + k + '" style="width:92px;font-size:11px;padding:2px" />';
+          const nu = (k) => '<input type="number" step="0.5" min="0" max="12" value="' + (h[k] / 60) + '" data-vac-hor="' + t.id + '" data-k="' + k + '" style="width:52px;font-size:11px;padding:2px" />';
+          return '<div style="font-size:11px;color:var(--muted);line-height:1.9;min-width:260px">Entrada ' + ti("entrada") + ' · salida L–J ' + ti("salidaLJ") + ' V ' + ti("salidaV")
+            + '<br>Horas/día L–J ' + nu("lj") + ' V ' + nu("v") + ' · <label><input type="checkbox" data-vac-hor="' + t.id + '" data-k="comida"' + (h.comida ? " checked" : "") + ' /> comida</label>'
+            + (h.comida ? ' ' + ti("comidaDesde") + '–' + ti("comidaHasta") : "") + '</div>';
+        })(t.horarioEf) : "") + '</td>'
         + '<td style="padding:6px"><input type="number" min="0" max="60" value="' + t.diasElegir + '" data-vac-dias="' + t.id + '" style="width:64px" /></td>'
         + '<td style="padding:6px;white-space:nowrap"><input type="number" min="0" max="60" value="' + (t.diasAnterior || 0) + '" data-vac-ant="' + t.id + '" style="width:56px" /> <input type="date" value="' + escapeAttr(t.limiteAnterior || "") + '" data-vac-lim="' + t.id + '" title="Fecha límite para coger los días del año anterior" />'
         + (t.saldo && t.saldo.ant ? '<div style="font-size:11px;color:' + (t.saldo.antCaducados ? "#b91c1c" : "var(--muted)") + '">' + (t.saldo.antCaducados ? t.saldo.antCaducados + " caducados" : t.saldo.antQuedan ? "le quedan " + t.saldo.antQuedan + " por pedir" : "todos pedidos") + (t.saldo.lim ? "" : " · ⚠ sin fecha límite") + '</div>' : "") + '</td>'
@@ -7384,7 +7452,7 @@ function vacPintar() {
   const est = { pendiente: "🟡 Pendiente", aprobada: "🟢 Aprobada", rechazada: "🔴 Rechazada", cancelada: "⚪ Cancelada por el trabajador" };
   const hist = d.solicitudes.slice().sort((a, b) => b.creado.localeCompare(a.creado));
   document.getElementById("vac-historial").innerHTML = hist.length ? '<table style="border-collapse:collapse;width:100%;max-width:980px;font-size:13px"><tr style="text-align:left"><th style="padding:5px">Pedida</th><th style="padding:5px">Trabajador</th><th style="padding:5px">Fechas</th><th style="padding:5px">Días</th><th style="padding:5px">Estado</th><th style="padding:5px">Motivo</th><th></th></tr>'
-    + hist.map(s => '<tr style="border-top:1px solid #e5e7eb"><td style="padding:5px">' + vacFc(s.creado.slice(0, 10)) + '</td><td style="padding:5px">' + escapeAttr(nom[s.trabajadorId] || "?") + '</td><td style="padding:5px">' + vacRango(s) + (s.tipo === "medico" ? '<div style="font-size:12px">' + vacJust(s) + '</div>' : "") + '</td><td style="padding:5px">' + (s.tipo === "medico" || s.tipo === "otra" ? "—" : s.dias.length) + '</td><td style="padding:5px">' + est[s.estado]
+    + hist.map(s => '<tr style="border-top:1px solid #e5e7eb"><td style="padding:5px">' + vacFc(s.creado.slice(0, 10)) + '</td><td style="padding:5px">' + escapeAttr(nom[s.trabajadorId] || "?") + '</td><td style="padding:5px">' + vacRango(s) + (s.tipo === "medico" ? '<div style="font-size:12px">' + vacJust(s) + '</div>' : "") + '</td><td style="padding:5px">' + (s.tipo === "medico" || s.tipo === "otra" || s.tipo === "fichaje" ? "—" : s.dias.length) + '</td><td style="padding:5px">' + est[s.estado]
       + (s.resuelto && s.estado !== "pendiente" ? '<div style="font-size:11px;color:var(--muted)">' + vacFc(s.resuelto.slice(0, 10)) + (s.resueltoPor ? " · " + escapeAttr(s.resueltoPor) : "") + '</div>' : "") + '</td><td style="padding:5px">' + escapeAttr(s.motivo || "") + '</td>'
       + '<td style="padding:5px">' + (s.estado === "aprobada" || s.estado === "rechazada" ? '<button type="button" class="secondary" data-vac-resolver="pendiente" data-id="' + s.id + '" style="font-size:11px">Deshacer</button>' : "") + '</td></tr>').join("") + '</table>'
     : '<div style="color:var(--muted)">Todavía no hay solicitudes.</div>';
@@ -7422,6 +7490,14 @@ document.getElementById("view-vacaciones").addEventListener("click", async e => 
 });
 document.getElementById("view-vacaciones").addEventListener("change", async e => {
   if (e.target.dataset.vacDias) await vacPost("trabajador", { id: e.target.dataset.vacDias, diasElegir: Number(e.target.value) });
+  if (e.target.dataset.vacHor) {
+    const k = e.target.dataset.k, hor = {};
+    hor[k] = k === "comida" ? e.target.checked : (k === "lj" || k === "v") ? Math.round(Number(e.target.value) * 60) : e.target.value;
+    await vacPost("trabajador", { id: e.target.dataset.vacHor, horario: hor });
+    await fichCargar();
+  }
+  if (e.target.dataset.vacFicha) { await vacPost("trabajador", { id: e.target.dataset.vacFicha, ficha: e.target.checked }); await fichCargar(); }
+  if (e.target.id === "fich-mes" || e.target.id === "fich-trab") { if (e.target.id === "fich-mes") await fichCargar(); else fichPintar(); }
   if (e.target.dataset.vacAnt) await vacPost("trabajador", { id: e.target.dataset.vacAnt, diasAnterior: Number(e.target.value) });
   if (e.target.dataset.vacLim) await vacPost("trabajador", { id: e.target.dataset.vacLim, limiteAnterior: e.target.value });
 });
@@ -20597,7 +20673,24 @@ async function handleFetch(request, env) {
     // Vacaciones (Jennifer, 2026-12-02): enlace personal del trabajador, que
     // SOLO da acceso a pedir sus días (no a la app). Ver src/vacaciones.js.
     const mVac = url.pathname.match(/^\/vacaciones\/([a-f0-9]{24})$/);
-    const mVacApi = url.pathname.match(/^\/api\/vac\/([a-f0-9]{24})(\/solicitar|\/cancelar|\/justificante)?$/);
+    const mVacApi = url.pathname.match(/^\/api\/vac\/([a-f0-9]{24})(\/solicitar|\/cancelar|\/justificante|\/fichaje|\/fichar)?$/);
+    // Fichajes (2026-12-02): solo desde ordenadores autorizados (cookie hd_equipo).
+    if (mVacApi && (mVacApi[2] === "/fichaje" || mVacApi[2] === "/fichar")) {
+      const stub = env.ORDERS_STORE.get(env.ORDERS_STORE.idFromName("shopify"));
+      const tokenEq = tokenEquipoDeCookie(request);
+      const hash = tokenEq ? await hashEquipo(tokenEq) : "";
+      const cab = { "x-robots-tag": "noindex, nofollow", "cache-control": "no-store" };
+      let res;
+      if (mVacApi[2] === "/fichaje" && request.method === "GET") res = await stub.fetch("https://do/vacaciones/fichaje-estado?token=" + mVacApi[1] + "&equipo=" + hash);
+      else if (mVacApi[2] === "/fichar" && request.method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        res = await stub.fetch("https://do/vacaciones/fichar", { method: "POST", body: JSON.stringify({ token: mVacApi[1], tipo: body.tipo, equipo: hash, ip: request.headers.get("cf-connecting-ip") || "" }) });
+      } else return new Response("Not found", { status: 404 });
+      const r = await res.json();
+      // Ordenador autorizado: se renueva la cookie (los navegadores la guardan como mucho 400 días).
+      if (tokenEq && (r.equipo || (mVacApi[2] === "/fichar" && r.ok))) cab["set-cookie"] = cookieEquipo(tokenEq);
+      return Response.json(r, { status: res.status, headers: cab });
+    }
     if (mVacApi && mVacApi[2] === "/justificante" && request.method === "POST") {
       // Justificante del médico: foto o PDF, hasta 10 MB, a R2 (justificantes/<id>/...).
       const stub = env.ORDERS_STORE.get(env.ORDERS_STORE.idFromName("shopify"));
@@ -20633,7 +20726,11 @@ async function handleFetch(request, env) {
         const res = await stub.fetch("https://do/vacaciones" + mVacApi[2], { method: "POST", body: JSON.stringify({ ...body, token: mVacApi[1] }) });
         const r = await res.json();
         // Aviso por email de cada solicitud nueva (acción "recordatorio" del Apps Script).
-        if (r.ok && mVacApi[2] === "/solicitar" && r.solicitud.tipo === "medico") {
+        if (r.ok && mVacApi[2] === "/solicitar" && r.solicitud.tipo === "fichaje") {
+          const s = r.solicitud;
+          const texto = r.nombre + " pide corregir un fichaje:\n\n  " + fechaVac(s.desde) + " · " + (TIPOS_FICHAJE[s.tipoFichaje] || s.tipoFichaje) + " a las " + s.horaDesde + "\n\nMotivo: " + s.nota + "\n\nApruébala o recházala en la app: Personal › Vacaciones y permisos.";
+          try { await llamarScriptVacaciones(env, { para: VAC_AVISO_PARA, asunto: "⏱ Corrección de fichaje: " + r.nombre + " · " + fechaVac(s.desde), texto }); } catch (e) {}
+        } else if (r.ok && mVacApi[2] === "/solicitar" && r.solicitud.tipo === "medico") {
           const s = r.solicitud;
           const texto = r.nombre + " pide permiso para ir al médico" + (s.paraQuien === "hijo" ? " (con su hijo/a menor de 16)" : "") + ":\n\n"
             + "  " + fechaVac(s.desde) + ", de " + s.horaDesde + " a " + s.horaHasta + "\n"
@@ -20675,6 +20772,32 @@ async function handleFetch(request, env) {
     if (url.pathname === "/api/vacaciones/recordar" && request.method === "POST") {
       const { id } = await request.json();
       return Response.json(await enviarRecordatoriosVacaciones(env, { soloId: id }));
+    }
+    // Fichajes desde la app: resumen del mes, informe para firmar, CSV y ordenadores autorizados.
+    if (url.pathname === "/api/vacaciones/fichajes" && request.method === "GET") {
+      const stub = env.ORDERS_STORE.get(env.ORDERS_STORE.idFromName("shopify"));
+      const res = await stub.fetch("https://do/vacaciones/fichajes" + url.search);
+      const h = { "content-type": res.headers.get("content-type") || "application/json", "cache-control": "no-store" };
+      if (url.searchParams.get("formato") === "csv") h["content-disposition"] = 'attachment; filename="fichajes-' + (url.searchParams.get("mes") || "mes") + '.csv"';
+      return new Response(await res.text(), { status: res.status, headers: h });
+    }
+    if (url.pathname === "/api/vacaciones/equipo-este" && request.method === "GET") {
+      const tok = tokenEquipoDeCookie(request);
+      if (!tok) return Response.json({ ok: true, equipo: null });
+      const stub = env.ORDERS_STORE.get(env.ORDERS_STORE.idFromName("shopify"));
+      return Response.json(await stub.fetch("https://do/vacaciones/equipo?hash=" + (await hashEquipo(tok))).then((x) => x.json()));
+    }
+    if (url.pathname === "/api/vacaciones/equipo" && request.method === "POST") {
+      const stub = env.ORDERS_STORE.get(env.ORDERS_STORE.idFromName("shopify"));
+      const d = await request.json().catch(() => ({}));
+      if (d.accion === "alta") {
+        const b = crypto.getRandomValues(new Uint8Array(24));
+        const tok = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+        const r = await stub.fetch("https://do/vacaciones/equipo", { method: "POST", body: JSON.stringify({ accion: "alta", nombre: d.nombre, usuario: d.usuario, hash: await hashEquipo(tok) }) }).then((x) => x.json());
+        return Response.json(r, { headers: r.ok ? { "set-cookie": cookieEquipo(tok) } : {} });
+      }
+      const r = await stub.fetch("https://do/vacaciones/equipo", { method: "POST", body: JSON.stringify({ accion: "baja", id: d.id }) }).then((x) => x.json());
+      return Response.json(r);
     }
     if (url.pathname === "/api/vacaciones" || url.pathname === "/api/vacaciones/resolver" || url.pathname === "/api/vacaciones/trabajador") {
       const stub = env.ORDERS_STORE.get(env.ORDERS_STORE.idFromName("shopify"));
@@ -22409,7 +22532,7 @@ async function imagenesRoute(url, request, env) {
 // Sin APP_CLAVE configurada, el programa sigue abierto como antes.
 const RUTAS_PUBLICAS = [
   /^\/p\/[a-z0-9]{16,40}$/, /^\/presupuesto-logo\.png$/,
-  /^\/vacaciones\/[a-f0-9]{24}$/, /^\/api\/vac\/[a-f0-9]{24}(\/solicitar|\/cancelar|\/justificante)?$/,
+  /^\/vacaciones\/[a-f0-9]{24}$/, /^\/api\/vac\/[a-f0-9]{24}(\/solicitar|\/cancelar|\/justificante|\/fichaje|\/fichar)?$/,
   /^\/webhooks\/shopify\/orders$/, /^\/favicon\.ico$/,
 ];
 async function firmaAcceso(clave) {
@@ -22486,6 +22609,8 @@ export default {
     ctx.waitUntil(enviarRecordatoriosVacaciones(env).catch(() => null));
     // Justificante del médico que falta (Jennifer, 2026-12-02).
     ctx.waitUntil(enviarAvisosJustificante(env).catch(() => null));
+    // "Has olvidado fichar" (Jennifer, 2026-12-02).
+    ctx.waitUntil(enviarAvisosFichaje(env).catch(() => null));
     // Informe mensual de NACEX a contabilidad y Jonathan Estrada (día 1, 9:00).
     ctx.waitUntil(enviarInformeNacexMensual(env).catch(() => null));
     // Solicitud de material a SEUR, un jueves sí y otro no desde las 9:00 (Jennifer, 2026-11-11).
@@ -22596,6 +22721,37 @@ async function enviarAvisosJustificante(env) {
     await stub.fetch("https://do/vacaciones/aviso-justificante", { method: "POST", body: JSON.stringify({ id: s.id, cual, ok: !!r.ok && !r.omitido, error: r.ok ? (r.omitido ? "sin email en el script" : null) : r.error }) });
   }
   return { ok: true };
+}
+
+// "Has olvidado fichar" (Jennifer, 2026-12-02): email al trabajador si a
+// estas horas (cron en punto, Madrid) le falta el fichaje, una vez por día y
+// tipo. Solo días de trabajo (sin festivos, obligatorias ni vacaciones). Las
+// horas salen del horario de cada uno (horasAvisoFichaje en fichajes.js):
+// horario general → entrada 10:00, salida a comer 15:00, vuelta 16:00,
+// salida 19:00 (viernes 15:00); Giselle (9–14) → entrada 10:00, salida 15:00.
+async function enviarAvisosFichaje(env) {
+  const stub = env.ORDERS_STORE.get(env.ORDERS_STORE.idFromName("shopify"));
+  const ahora = new Date();
+  const hoy = ahora.toLocaleDateString("en-CA", { timeZone: "Europe/Madrid" });
+  const hora = Number(ahora.toLocaleString("en-GB", { timeZone: "Europe/Madrid", hour: "2-digit", hour12: false })) % 24;
+  const enviados = [];
+  {
+    const r = await stub.fetch("https://do/vacaciones/fichaje-olvidos?hora=" + hora).then((x) => x.json()).catch(() => null);
+    if (!r || !r.ok) return { ok: false };
+    for (const t of r.lista) {
+      const cual = t.cual;
+      const que = cual === "entrada" ? "la entrada" : cual === "salida-comida" ? "la salida a comer" : cual === "vuelta-comida" ? "la vuelta de comer" : "la salida";
+      const texto = "Hola, " + t.nombre + ":\n\nHoy (" + fechaVac(hoy) + ") has olvidado fichar " + que + ".\n\n"
+        + "Recuerda fichar siempre desde tu ordenador de la nave, con tu enlace:\n" + (r.origen ? r.origen + "/vacaciones/" + t.token : "") + "\n\n"
+        + "Si no has podido fichar, díselo a Jennifer.\n\nUn saludo,\nGlobal Happy Deal";
+      const res = await llamarScriptVacaciones(env, { para: claveVac(t.nombre), asunto: "⏱ Has olvidado fichar " + que, texto, conEmpresa: true });
+      // Copia al email de la empresa (Jennifer, 2026-12-02).
+      try { await llamarScriptVacaciones(env, { para: VAC_AVISO_PARA, asunto: "⏱ " + t.nombre + " ha olvidado fichar " + que, texto: t.nombre + " no ha fichado " + que + " hoy (" + fechaVac(hoy) + ").\n\nSe le ha mandado un aviso a su email personal" + (res.ok ? "" : " (⚠ pero NO se pudo enviar: " + (res.error || "error") + ")") + ".\n\nLos fichajes están en la app: Personal › Vacaciones y permisos › Fichajes." }); } catch (e) {}
+      await stub.fetch("https://do/vacaciones/fichaje-olvido-enviado", { method: "POST", body: JSON.stringify({ trabajadorId: t.id, fecha: hoy, cual, ok: !!res.ok, error: res.ok ? null : res.error }) });
+      enviados.push({ nombre: t.nombre, cual, ok: !!res.ok });
+    }
+  }
+  return { ok: true, enviados };
 }
 
 async function enviarRecordatorioTareas(env, { forzar } = {}) {
