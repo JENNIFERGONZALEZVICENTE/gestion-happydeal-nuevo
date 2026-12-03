@@ -3187,7 +3187,7 @@ ${ventas ? "<script>window.MODO_VENTAS = true;</script>" : ""}
     <div id="bov-bloqueado" style="display:none;max-width:420px">
       <h3 style="margin-top:0">🔒 Directorio bloqueado</h3>
       <p style="font-size:14px">Escribe la contraseña maestra para abrirlo.</p>
-      <input type="password" id="bov-abrir-p" autocomplete="current-password" style="width:100%" />
+      <div style="display:flex;gap:6px"><input type="password" id="bov-abrir-p" autocomplete="current-password" style="flex:1" /><button type="button" class="secondary" title="Mostrar/ocultar lo que escribo" onclick="var i=document.getElementById('bov-abrir-p');i.type=i.type==='password'?'text':'password';i.focus();">👁</button></div>
       <div style="margin-top:12px;display:flex;gap:10px;align-items:center"><button type="button" id="bov-abrir-btn">Abrir</button><span id="bov-abrir-msg" style="font-size:13px;color:#b91c1c"></span></div>
     </div>
     <div id="bov-abierto" style="display:none">
