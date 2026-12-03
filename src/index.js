@@ -18844,9 +18844,12 @@ function lineasDireccionNacex(o) {
 
 // Artículos de un pedido que van en su línea del fichero de Furniture — los
 // mismos que pasan a servido al cerrar la carga.
-function articulosFurnitureDePedido(backorders, orderId) {
+// incluirServidos: para rehacer el fichero de una carga YA CERRADA desde el
+// historial (Jennifer, 2026-12-03: sus artículos ya están "servido" y salía
+// el pedido sin desglosar).
+function articulosFurnitureDePedido(backorders, orderId, incluirServidos = false) {
   return backorders.filter((b) => b.orderId === orderId
-    && (b.estado === "pendiente" || b.estado === "cubierto")
+    && (b.estado === "pendiente" || b.estado === "cubierto" || (incluirServidos && b.estado === "servido"))
     && !b.reposicion
     && !(b.gestoComercial && !b.gcFurniture)
     && !b.envioAparte // sale después, como línea propia (ver más abajo)
@@ -18911,7 +18914,7 @@ async function buildFurnitureExport(env, cargaId) {
     // aquí (Jennifer, 2026-09-21: tienen su propia línea independiente, con
     // su propia carga — ver más abajo, reposicionesEnCarga — así que no
     // dependen de si el resto del pedido está en esta carga o no).
-    const backordersPedido = articulosFurnitureDePedido(backorders, o.id);
+    const backordersPedido = articulosFurnitureDePedido(backorders, o.id, carga.estado === "cerrada");
 
     const descripciones = backordersPedido.length
       ? backordersPedido.flatMap((b) => descripcionesBackorder(b, o.product, tapaPartida, o.services))
