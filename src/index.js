@@ -16302,7 +16302,15 @@ function seurEnviosDeCarga(cargaId) {
       const o = (allOrders.find(x => String(x.id) === String(b.orderId)) || allOrders.find(x => x.orderNumber === b.orderNumber));
       return o ? { o, refSuffix: b.refSuffix || "", backorderId: b.id, backorder: b } : null;
     }).filter(Boolean);
-  return [...directos, ...divididos];
+  // Si todo lo pendiente del pedido ya sale en su fila de artículo (con su
+  // sufijo, ej. BEZEN123912), no se pinta además la fila del pedido sin
+  // sufijo: el fichero SEUR solo lleva una (Jennifer, 2026-12-03, BEZEN12391).
+  const bIdsDivididos = new Set(divididos.map(d => d.backorderId));
+  const directosSinDuplicar = directos.filter(d => {
+    const suyos = backorders.filter(b => String(b.orderId) === String(d.o.id) && b.estado === "cubierto");
+    return !(suyos.length && suyos.every(b => bIdsDivididos.has(b.id)));
+  });
+  return [...directosSinDuplicar, ...divididos];
 }
 
 // Fila de un gesto comercial o de una reposición de colchón por SEUR
