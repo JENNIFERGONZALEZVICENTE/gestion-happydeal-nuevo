@@ -144,6 +144,8 @@ export async function limpiarFotosSeur(env, event) {
 export async function rutasFotosSeur(request, env, url, { candidatosCarga, cargasSeur }) {
   const p = url.pathname;
   if (p === "/fotos-seur") return new Response(paginaMovil(), { headers: { "content-type": "text/html; charset=utf-8" } });
+  // Para que la página se abra sin conexión (móvil del almacén).
+  if (p === "/fotos-seur/sw.js") return new Response(SW_JS, { headers: { "content-type": "application/javascript; charset=utf-8", "Service-Worker-Allowed": "/" } });
   if (p === "/fotos-seur/cliente.js") return new Response(CLIENTE_PC, { headers: { "content-type": "application/javascript; charset=utf-8" } });
   if (!p.startsWith("/api/seur-fotos")) return null;
   if (!env.IMAGENES) return json({ ok: false, error: "Almacén de fotos no configurado." }, 500);
@@ -153,7 +155,9 @@ export async function rutasFotosSeur(request, env, url, { candidatosCarga, carga
   if (ruta === "/cargas" && request.method === "GET") {
     const hoy = hoyMadrid();
     const desde = new Date(Date.now() - 10 * 86400000).toLocaleDateString("en-CA", { timeZone: "Europe/Madrid" });
-    const lista = (await cargasSeur()).filter((c) => c.fecha >= desde && c.fecha <= hoy).sort((a, b) => b.fecha.localeCompare(a.fecha))
+    // Hasta 4 días por delante: sin conexión el móvil usa la lista guardada.
+    const hasta = new Date(Date.now() + 4 * 86400000).toLocaleDateString("en-CA", { timeZone: "Europe/Madrid" });
+    const lista = (await cargasSeur()).filter((c) => c.fecha >= desde && c.fecha <= hasta).sort((a, b) => b.fecha.localeCompare(a.fecha))
       .map((c) => ({ id: c.id, fecha: c.fecha, dia: c.dia || "", estado: c.estado }));
     return json({ ok: true, hoy, cargas: lista, usuarios: USUARIOS });
   }
@@ -179,7 +183,10 @@ export async function rutasFotosSeur(request, env, url, { candidatosCarga, carga
     const bytes = new Uint8Array(await request.arrayBuffer());
     if (!bytes.length || bytes.length > 4 * 1024 * 1024) return json({ ok: false, error: "Foto vacía o demasiado grande." }, 400);
     const key = PREFIJO + cargaId + "/" + Date.now().toString(36) + "-" + crypto.randomUUID().slice(0, 8) + ".jpg";
-    const base = { cargaId, usuario: (url.searchParams.get("usuario") || "").slice(0, 30), fecha: new Date().toISOString() };
+    // Hora real de la foto (sin conexión se sube más tarde, Jennifer 2026-12-04).
+    const fParam = Date.parse(url.searchParams.get("fecha") || "");
+    const fecha = fParam && Math.abs(Date.now() - fParam) < 15 * 86400000 ? new Date(fParam).toISOString() : new Date().toISOString();
+    const base = { cargaId, usuario: (url.searchParams.get("usuario") || "").slice(0, 30), fecha };
     const c = await clasificar(env, bytes, await candidatosCarga(cargaId));
     const obj = await env.IMAGENES.put(key, bytes, { httpMetadata: { contentType: "image/jpeg" }, customMetadata: metaA({ ...base, ...c }) });
     return json({ ok: true, foto: metaDe(obj) });
@@ -229,7 +236,7 @@ function paginaMovil() {
     + '<div class="botones"><label class="btn verde">📷 Hacer foto<input id="cam" type="file" accept="image/*" capture="environment" hidden></label>'
     + '<label class="btn">🖼️ Subir de la galería<input id="gal" type="file" accept="image/*" multiple hidden></label></div>'
     + '<p class="ayuda">Haz las fotos con la etiqueta de SEUR bien visible y una del <b>manifiesto</b> firmado. No hace falta elegir el envío: se asignan solas.</p>'
-    + '<div id="estado"></div><div id="cola"></div><h3 id="tit-resumen"></h3><div id="resumen"></div></main>'
+    + '<div id="conexion"></div><div id="estado"></div><div id="cola"></div><h3 id="tit-resumen"></h3><div id="resumen"></div></main>'
     + '<script>' + JS_MOVIL + '</script></body></html>';
 }
 
@@ -244,26 +251,80 @@ const CSS_MOVIL = 'body{font-family:system-ui,"Segoe UI",Arial,sans-serif;margin
   + '.ok{color:#166534;font-weight:700}.man{color:#1d4ed8;font-weight:700}.no{color:#b45309;font-weight:700}.err{color:#b91c1c;font-weight:700}'
   + '#estado{font-size:14px;margin:8px 0}.env{font-size:14px;padding:6px 8px;border-bottom:1px solid #e2e8f0;background:#fff}.env.sin{color:#b45309}h3{font-size:15px;margin:18px 0 6px}';
 
+const SW_JS = String.raw`
+var CACHE = "fotos-seur-v1";
+self.addEventListener("install", function (e) { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(function (c) { return c.add("/fotos-seur"); })); });
+self.addEventListener("activate", function (e) { e.waitUntil(self.clients.claim()); });
+self.addEventListener("fetch", function (e) {
+  var u = new URL(e.request.url);
+  if (e.request.method === "GET" && u.pathname === "/fotos-seur") {
+    e.respondWith(fetch(e.request).then(function (r) { var copia = r.clone(); if (r.ok) caches.open(CACHE).then(function (c) { c.put("/fotos-seur", copia); }); return r; }).catch(function () { return caches.match("/fotos-seur"); }));
+  }
+});
+`;
+
+// Sin conexión (Jennifer, 2026-12-04: "el móvil del almacén no tiene siempre
+// conexión... que las fotos queden retenidas en el programa hasta que alcance
+// la zona con wifi"): cada foto se guarda en el móvil (IndexedDB) y se envía
+// sola cuando vuelve la conexión.
 const JS_MOVIL = String.raw`
 var $ = function (id) { return document.getElementById(id); };
-var envios = [], cola = [], trabajando = false, fotosCarga = [];
+var envios = [], fotosCarga = [], trabajando = false, divs = {};
 function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
 function fechaCorta(f) { return f.slice(8, 10) + "/" + f.slice(5, 7); }
+function hoyLocal() { var d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+async function getJSON(url, clave) {
+  try {
+    var r = await fetch(url, { cache: "no-store" }); var d = await r.json();
+    if (r.ok && d.ok) { localStorage.setItem(clave, JSON.stringify(d)); return d; }
+    throw new Error(d.error || "error");
+  } catch (e) { var g = localStorage.getItem(clave); if (g) { var x = JSON.parse(g); x.guardado = true; return x; } throw e; }
+}
+// --- Cola en el móvil (IndexedDB) ---
+var dbP = null;
+function db() {
+  if (!dbP) dbP = new Promise(function (ok, ko) { var r = indexedDB.open("fotosSeur", 1); r.onupgradeneeded = function () { r.result.createObjectStore("cola", { keyPath: "id" }); }; r.onsuccess = function () { ok(r.result); }; r.onerror = function () { ko(r.error); }; });
+  return dbP;
+}
+async function tx(modo, fn) { var d = await db(); return new Promise(function (ok, ko) { var t = d.transaction("cola", modo); var st = t.objectStore("cola"); var res = fn(st); t.oncomplete = function () { ok(res && res.result !== undefined ? res.result : res); }; t.onerror = function () { ko(t.error); }; }); }
+function colaGuardar(item) { return tx("readwrite", function (st) { st.put(item); }); }
+function colaBorrar(id) { return tx("readwrite", function (st) { st.delete(id); }); }
+function colaTodas() { return tx("readonly", function (st) { return st.getAll(); }); }
+
+function pintarConexion(pend) {
+  var n = pend == null ? "" : pend;
+  $("conexion").innerHTML = (navigator.onLine ? '<span class="ok">🟢 Con conexión</span>' : '<span class="no">🔴 Sin conexión</span>')
+    + (n ? ' · <b>' + n + ' foto' + (n > 1 ? "s" : "") + ' guardada' + (n > 1 ? "s" : "") + ' en el móvil</b>, se enviará' + (n > 1 ? "n" : "") + ' sola' + (n > 1 ? "s" : "") + ' al tener conexión' : "");
+}
 async function iniciar() {
-  var d = await (await fetch("/api/seur-fotos/cargas")).json();
-  if (!d.ok) { $("estado").innerHTML = '<span class="err">' + esc(d.error || "No se pudo cargar.") + "</span>"; return; }
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/fotos-seur/sw.js", { scope: "/fotos-seur" }).catch(function () {});
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
+  var d;
+  try { d = await getJSON("/api/seur-fotos/cargas", "fotosSeurCargas"); }
+  catch (e) { $("estado").innerHTML = '<span class="err">Sin conexión y sin datos guardados: abre la página una vez con conexión.</span>'; return; }
   var u = localStorage.getItem("fotosSeurUsuario") || "";
   $("usuario").innerHTML = '<option value="">— Elige —</option>' + d.usuarios.map(function (x) { return '<option' + (x === u ? " selected" : "") + ">" + esc(x) + "</option>"; }).join("");
   $("usuario").onchange = function () { localStorage.setItem("fotosSeurUsuario", this.value); };
-  if (!d.cargas.length) { $("carga").innerHTML = "<option value=''>No hay cargas de SEUR estos días</option>"; return; }
-  $("carga").innerHTML = d.cargas.map(function (c) { return '<option value="' + c.id + '">' + esc((c.fecha === d.hoy ? "HOY · " : "") + (c.dia || "") + " " + fechaCorta(c.fecha) + (c.estado === "cerrada" ? " (cerrada)" : "")) + "</option>"; }).join("");
-  $("carga").onchange = cargarCarga;
+  var hoy = hoyLocal();
+  var cargas = d.cargas.filter(function (c) { return c.fecha <= hoy; });
+  if (!cargas.length) { $("carga").innerHTML = "<option value=''>No hay cargas de SEUR estos días</option>"; }
+  else {
+    $("carga").innerHTML = cargas.map(function (c) { return '<option value="' + c.id + '">' + esc((c.fecha === hoy ? "HOY · " : "") + (c.dia || "") + " " + fechaCorta(c.fecha) + (c.estado === "cerrada" ? " (cerrada)" : "")) + "</option>"; }).join("");
+    $("carga").onchange = cargarCarga;
+  }
+  // Lo que se quedó en el móvil de otra vez.
+  var pend = await colaTodas().catch(function () { return []; });
+  pend.sort(function (a, b) { return a.id.localeCompare(b.id); }).forEach(function (it) { pintarItem(it, "📶 Guardada en el móvil, pendiente de enviar"); });
+  pintarConexion(pend.length);
   await cargarCarga();
+  procesar();
 }
 async function cargarCarga() {
   var id = $("carga").value; if (!id) return;
-  var r = await Promise.all([fetch("/api/seur-fotos/candidatos?cargaId=" + id).then(function (x) { return x.json(); }), fetch("/api/seur-fotos?cargaId=" + id).then(function (x) { return x.json(); })]);
-  envios = r[0].envios || []; fotosCarga = r[1].fotos || [];
+  try {
+    var r = await Promise.all([getJSON("/api/seur-fotos/candidatos?cargaId=" + id, "fotosSeurCand-" + id), getJSON("/api/seur-fotos?cargaId=" + id, "fotosSeurFotos-" + id)]);
+    envios = r[0].envios || []; fotosCarga = r[1].fotos || [];
+  } catch (e) { envios = []; fotosCarga = []; }
   pintarResumen();
 }
 function pintarResumen() {
@@ -271,7 +332,7 @@ function pintarResumen() {
   fotosCarga.forEach(function (f) { if (f.tipo === "etiqueta") con[f.ref] = true; if (f.tipo === "manifiesto") man = true; });
   var sin = envios.filter(function (e) { return !con[e.ref]; });
   var sinId = fotosCarga.filter(function (f) { return f.tipo === "sin-identificar"; }).length;
-  $("tit-resumen").textContent = (envios.length - sin.length) + " de " + envios.length + " envíos con foto · Manifiesto " + (man ? "✅" : "❌ falta") + (sinId ? " · " + sinId + " sin identificar" : "");
+  $("tit-resumen").textContent = envios.length ? (envios.length - sin.length) + " de " + envios.length + " envíos con foto · Manifiesto " + (man ? "✅" : "❌ falta") + (sinId ? " · " + sinId + " sin identificar" : "") + (navigator.onLine ? "" : " (datos de la última conexión)") : "";
   $("resumen").innerHTML = sin.map(function (e) { return '<div class="env sin">⏳ ' + esc(e.ref) + " · " + esc(e.nombre) + "</div>"; }).join("");
 }
 function opcionesEnvio() { return '<option value="">¿De qué envío es?</option><option value="__man">📄 Es el manifiesto</option>' + envios.map(function (e, i) { return '<option value="' + i + '">' + esc(e.ref + " · " + e.nombre) + "</option>"; }).join(""); }
@@ -293,35 +354,56 @@ function comprimir(file) {
     img.src = u;
   });
 }
-function anadir(files) {
+function pintarItem(it, texto) {
+  var div = document.createElement("div"); div.className = "foto";
+  div.innerHTML = '<img alt=""><div class="t"></div>';
+  div.querySelector("img").src = URL.createObjectURL(it.blob);
+  div.querySelector(".t").innerHTML = esc(texto);
+  $("cola").prepend(div); divs[it.id] = div;
+  return div;
+}
+async function anadir(files) {
   if (!$("usuario").value) { alert("Elige primero quién eres."); return; }
   if (!$("carga").value) { alert("No hay carga elegida."); return; }
-  Array.prototype.forEach.call(files, function (file) {
-    var div = document.createElement("div"); div.className = "foto";
-    div.innerHTML = '<img alt=""><div class="t">⏳ En cola…</div>';
-    div.querySelector("img").src = URL.createObjectURL(file);
-    $("cola").prepend(div);
-    cola.push({ file: file, div: div, cargaId: $("carga").value });
-  });
+  var lista = Array.prototype.slice.call(files);
+  for (var i = 0; i < lista.length; i++) {
+    var file = lista[i];
+    try {
+      var blob = await comprimir(file);
+      var it = { id: Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8), blob: blob, cargaId: $("carga").value, usuario: $("usuario").value, fecha: new Date(file.lastModified || Date.now()).toISOString() };
+      await colaGuardar(it);
+      pintarItem(it, navigator.onLine ? "⏳ En cola…" : "📶 Guardada en el móvil, se enviará al tener conexión");
+    } catch (e) { alert("No se ha podido guardar una foto: " + e.message); }
+  }
+  pintarConexion((await colaTodas()).length);
   procesar();
 }
 async function procesar() {
   if (trabajando) return; trabajando = true;
-  while (cola.length) {
-    var it = cola.shift(); var t = it.div.querySelector(".t");
-    $("estado").textContent = "Subiendo y leyendo… quedan " + (cola.length + 1);
-    try {
-      t.textContent = "⬆️ Subiendo y leyendo la etiqueta…";
-      var blob = await comprimir(it.file);
-      var r = await fetch("/api/seur-fotos/subir?cargaId=" + encodeURIComponent(it.cargaId) + "&usuario=" + encodeURIComponent($("usuario").value), { method: "POST", headers: { "content-type": "image/jpeg" }, body: blob });
-      var d = await r.json().catch(function () { return {}; });
-      if (!r.ok || !d.ok) throw new Error(d.error || "Error al subir");
+  try {
+    var pend = (await colaTodas()).sort(function (a, b) { return a.id.localeCompare(b.id); });
+    for (var i = 0; i < pend.length; i++) {
+      var it = pend[i]; var div = divs[it.id] || pintarItem(it, ""); var t = div.querySelector(".t");
+      $("estado").textContent = "Enviando… quedan " + (pend.length - i);
+      t.textContent = "⬆️ Enviando y leyendo la etiqueta…";
+      var r, d;
+      try {
+        r = await fetch("/api/seur-fotos/subir?cargaId=" + encodeURIComponent(it.cargaId) + "&usuario=" + encodeURIComponent(it.usuario) + "&fecha=" + encodeURIComponent(it.fecha), { method: "POST", headers: { "content-type": "image/jpeg" }, body: it.blob });
+        d = await r.json().catch(function () { return {}; });
+      } catch (e) {
+        // Sin conexión: se queda guardada y se reintenta.
+        t.textContent = "📶 Guardada en el móvil, se enviará al tener conexión";
+        $("estado").textContent = "Sin conexión: las fotos siguen guardadas en el móvil.";
+        pintarConexion(pend.length - i); trabajando = false; return;
+      }
+      if (!r.ok || !d.ok) { t.innerHTML = '<span class="err">⚠ ' + esc(d.error || "Error al enviar") + "</span> — se reintentará"; pintarConexion(pend.length - i); trabajando = false; return; }
+      await colaBorrar(it.id);
       if (it.cargaId === $("carga").value) fotosCarga.push(d.foto);
-      t.innerHTML = textoFoto(d.foto); enlazarAsignar(it.div, d.foto);
-    } catch (e) { t.innerHTML = '<span class="err">⚠ ' + esc(e.message) + "</span> — vuelve a subirla"; }
-    pintarResumen();
-  }
-  $("estado").textContent = "✅ Todo subido."; trabajando = false;
+      t.innerHTML = textoFoto(d.foto); enlazarAsignar(div, d.foto);
+      pintarResumen(); pintarConexion(pend.length - i - 1);
+    }
+    $("estado").textContent = pend.length ? "✅ Todo enviado." : "";
+  } finally { trabajando = false; }
 }
 function enlazarAsignar(div, foto) {
   var s = div.querySelector(".asig"); if (!s) return;
@@ -329,15 +411,20 @@ function enlazarAsignar(div, foto) {
     if (!s.value) return;
     var body = s.value === "__man" ? { key: foto.key, tipo: "manifiesto" } : { key: foto.key, tipo: "etiqueta", ref: envios[+s.value].ref, orderId: String(envios[+s.value].orderId || ""), nombre: envios[+s.value].nombre };
     body.usuario = $("usuario").value;
-    var d = await (await fetch("/api/seur-fotos/asignar", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
-    if (!d.ok) { alert(d.error || "No se pudo asignar."); return; }
-    fotosCarga = fotosCarga.map(function (f) { return f.key === foto.key ? d.foto : f; });
-    div.querySelector(".t").innerHTML = textoFoto(d.foto); pintarResumen();
+    try {
+      var d = await (await fetch("/api/seur-fotos/asignar", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
+      if (!d.ok) throw new Error(d.error || "No se pudo asignar.");
+      fotosCarga = fotosCarga.map(function (f) { return f.key === foto.key ? d.foto : f; });
+      div.querySelector(".t").innerHTML = textoFoto(d.foto); pintarResumen();
+    } catch (e) { alert(navigator.onLine ? e.message : "Sin conexión: asígnala cuando haya wifi (o lo hará Jennifer desde el programa)."); s.value = ""; }
   };
 }
 $("cam").onchange = function () { anadir(this.files); this.value = ""; };
 $("gal").onchange = function () { anadir(this.files); this.value = ""; };
-window.addEventListener("beforeunload", function (e) { if (trabajando) { e.preventDefault(); e.returnValue = ""; } });
+window.addEventListener("online", function () { pintarConexion(); colaTodas().then(function (p) { pintarConexion(p.length); }); cargarCarga(); procesar(); });
+window.addEventListener("offline", function () { colaTodas().then(function (p) { pintarConexion(p.length); }); });
+document.addEventListener("visibilitychange", function () { if (!document.hidden) procesar(); });
+setInterval(function () { if (navigator.onLine) procesar(); }, 30000);
 iniciar();
 `;
 
