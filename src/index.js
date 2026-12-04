@@ -9142,7 +9142,7 @@ function renderHistoricoRepGc() {
     const o = allOrders.find(x => x.id === b.orderId) || {};
     const tipoLabel = b.gestoComercial ? "GC" : b.servicioMontaje ? "MONTAJE" : b.revisionMontaje ? "REVISIÓN" : "REP";
     const pedidoBase = o.platform && o.platform !== "Shopify" && o.orderRef ? o.orderRef : "BEZEN" + b.orderNumber;
-    const agencia = b.agenciaReposicion || (b.gestoComercial ? (b.gcFurniture ? "FURNITURE" : "SEUR") : "");
+    const agencia = b.entregaPropia ? "NUESTROS MEDIOS" : (b.agenciaReposicion || (b.gestoComercial ? (b.gcFurniture ? "FURNITURE" : "SEUR") : ""));
     let recogida = "—";
     if (b.tipo === "colchon" && b.agenciaReposicion === "FURNITURE") {
       recogida = b.recogida ? ("Sí — " + (b.recogidaDestino === "desechar" ? "desechar" : "instalaciones")) : "No";
@@ -9159,7 +9159,7 @@ function renderHistoricoRepGc() {
         <td>\${escapeAttr(b.piezaTexto || "")}</td>
         <td>\${agencia}</td>
         <td>\${recogida}\${(b.serviciosReposicion || []).length ? '<div style="font-size:11.5px;margin-top:2px">' + escapeAttr(b.serviciosReposicion.join(" + ")) + "</div>" : ""}\${b.reposicion && b.estado === "pendiente" && (agencia === "FURNITURE" || (!agencia && b.tipo !== "colchon")) ? '<button type="button" class="secondary rep-servicios-btn" data-id="' + escapeAttr(b.id) + '" style="font-size:11px;padding:2px 6px;margin-top:3px">Servicios Furniture</button>' : ""}</td>
-        <td>\${b.estado}</td>
+        <td>\${b.estado}\${b.entregaPropia ? '<div style="font-size:11.5px">Entregado por nuestros medios ' + new Date(b.entregaPropia.fecha).toLocaleDateString("es-ES") + '</div>' : ""}</td>
         <td>\${new Date(parseFechaGenerica(b.fecha)).toLocaleDateString("es-ES")}</td>
       </tr>
     \`;
