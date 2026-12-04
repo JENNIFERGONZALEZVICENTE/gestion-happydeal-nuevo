@@ -9833,6 +9833,7 @@ async function usarAbierto(id) {
     ? "Hecho: sale del abierto. Se ha enviado la reserva al almacén."
     : "Hecho: sale del abierto, pero NO se ha podido enviar la reserva al almacén (" + ((data.avisoReserva && data.avisoReserva.reason) || "error") + "). Avísales tú, por favor.")
     + (data.cargaFurniture ? " Metida en la carga de Furniture del " + (data.cargaFurniture.dia || "").toLowerCase() + " " + data.cargaFurniture.fecha.split("-").reverse().join("/") + "." : ""));
+  if (data.cargaFurniture) await preguntarCargaHoyFurniture(data.cargaFurniture);
   await recargarTrasAbierto(b.orderId);
 }
 async function cortarAbierto(id, tallaAbierto) {
@@ -11547,6 +11548,7 @@ async function resolverPendiente(id, opts = {}) {
   const res = await fetch("/api/inventario/pendientes/" + encodeURIComponent(id) + "/resolver", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ recibido }) });
   const entry = await res.json();
   avisarReservaAutomatica(entry);
+  if (entry && entry.cargaFurniture) await preguntarCargaHoyFurniture(entry.cargaFurniture);
   // NACEX no está en las cargas (Jennifer, 2026-10-14: "cuando venga, tú me
   // tienes que avisar").
   if (entry && entry.recibidoFabrica && entry.agenciaReposicion === "NACEX" && !(before && before.recibidoFabrica)) {
@@ -12620,6 +12622,7 @@ function renderFurniture() {
       const resp = await fetch("/api/inventario/pendientes/" + encodeURIComponent(chk.dataset.id) + "/resolver", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ recibido: chk.checked }) });
       const entry = await resp.json().catch(() => null);
       avisarReservaAutomatica(entry);
+      if (entry && entry.cargaFurniture) await preguntarCargaHoyFurniture(entry.cargaFurniture);
       const b = backorders.find(x => x.id === chk.dataset.id);
       if (b) b.recibidoFabrica = chk.checked;
       if (b && entry && entry.reservaEnviada) b.reservaEnviada = entry.reservaEnviada;
@@ -16060,6 +16063,13 @@ function renderSeurCargas() {
   const programadas = cargasAbiertas.filter(c => c.fecha > fin && seurEnviosDeCarga(c.id).length);
   const tarjeta = carga => {
     const filas = seurEnviosDeCarga(carga.id);
+    const sinEtiqueta = new Set(seurSinEtiquetaTrasDescarga(carga, filas).map(f => String(f.o.id)));
+    const fechaDescarga = carga.descargado ? new Date(carga.descargado.fecha).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+    const avisoDescarga = sinEtiqueta.size
+      ? '<div class="aviso-sin-cerrar" style="background:#fee2e2;color:#991b1b;border-color:#fca5a5">⚠ <strong>' + sinEtiqueta.size + ' pedido' + (sinEtiqueta.size > 1 ? "s" : "") + ' entr' + (sinEtiqueta.size > 1 ? "aron" : "ó") + ' en esta carga DESPUÉS de descargar el fichero SEUR</strong> (' + fechaDescarga + ') y no tiene' + (sinEtiqueta.size > 1 ? "n" : "") + ' etiqueta: '
+        + filas.filter(f => sinEtiqueta.has(String(f.o.id))).map(f => escapeAttr(f.backorder ? refLabel(f.backorder) : refLabel(f.o))).filter((v, i, a) => a.indexOf(v) === i).join(", ")
+        + '. Márcalo' + (sinEtiqueta.size > 1 ? "s" : "") + ' y descarga solo esa selección, o haz la etiqueta a mano en SEUR.</div>'
+      : "";
     const filasHtml = filas.map(({ o, refSuffix, backorderId, backorder }) => {
       const cells = backorder && (backorder.gestoComercial || backorder.reposicion) ? seurBackorderRowCells(backorder) : seurOrderRowCells(o, refSuffix, backorder);
       const quitarLabel = backorder && backorder.gestoComercial ? "El gesto comercial no vino: quitar" : (backorder && backorder.reposicion ? "La reposición no vino: quitar" : "El colchón no vino: quitar");
@@ -16067,7 +16077,7 @@ function renderSeurCargas() {
       const moverHtml = \`<div class="mover-seur"><input type="date" class="mover-seur-fecha" min="\${hoyMadrid()}" /><button type="button" class="secondary mover-seur-btn" data-order-id="\${backorderId ? "" : escapeAttr(String(o.id))}" data-backorder-id="\${backorderId ? escapeAttr(backorderId) : ""}">Mover a ese día</button></div>\`;
       return \`
       <tr\${o.cancelado ? ' class="fila-cancelada"' : ""}>
-        <td><input type="checkbox" class="sel-envio-seur" data-order-id="\${escapeAttr(String(o.id))}" /></td>
+        <td><input type="checkbox" class="sel-envio-seur" data-order-id="\${escapeAttr(String(o.id))}" />\${sinEtiqueta.has(String(o.id)) ? '<div class="badge" style="background:#fee2e2;color:#991b1b;margin-top:4px" title="Entró en la carga después de descargar el fichero SEUR">⚠ SIN ETIQUETA</div>' : ""}</td>
         \${cells}
         <td class="seur-envio-notas" data-carga-id="\${carga.id}" data-order-id="\${escapeAttr(String(o.id))}" data-suffix="\${escapeAttr(refSuffix || "")}" data-backorder="\${backorderId ? "1" : ""}"><span style="color:var(--muted);font-size:11px">…</span></td>
         <td>\${backorder && backorder.recordatorioSeur
@@ -16088,6 +16098,7 @@ function renderSeurCargas() {
           <button type="button" class="cerrar-carga-seur-btn" data-id="\${carga.id}">Cerrar carga</button>
           <input type="search" class="buscar-carga-seur" data-id="\${carga.id}" placeholder="🔎 Buscar en esta carga (pedido, nombre, producto…)" style="min-width:280px" />
         </div>
+        \${avisoDescarga}
         <div class="inventario-count">\${filas.length} pedidos en esta carga</div>
         <div class="table-wrap">
           <table>
@@ -16117,6 +16128,8 @@ function renderSeurCargas() {
     btn.addEventListener("click", async () => {
       const carga = allCargas.find(c => c.id === btn.dataset.id);
       if (!carga) return;
+      const sinEt = seurSinEtiquetaTrasDescarga(carga, seurEnviosDeCarga(carga.id));
+      if (sinEt.length && !confirm("⚠ " + sinEt.length + " envío(s) entraron en esta carga DESPUÉS de descargar el fichero SEUR y no tienen etiqueta:\\n\\n" + [...new Set(sinEt.map(f => f.backorder ? refLabel(f.backorder) : refLabel(f.o)))].join("\\n") + "\\n\\n¿Les has hecho la etiqueta? Si no, cancela y descárgalos (márcalos y Descargar fichero SEUR) o muévelos a otra carga.\\n\\n¿Cerrar igualmente?")) return;
       if (!confirm("¿Cerrar " + formatSeurCargaTitulo(carga) + "? Pasará al historial.")) return;
       await fetch("/api/cargas/close", {
         method: "POST",
@@ -16305,6 +16318,32 @@ async function descargarFicheroSeur(cargaId, seleccion) {
     XLSX.writeFile(wb, "SEUR_" + d.fecha + "_" + codigos[i] + (parcial ? "_seleccion" : "") + ".xlsx");
   }
   if (codigos.length > 1) alert("Se han descargado " + codigos.length + " ficheros, uno por remitente (" + codigos.join(" y ") + "). Súbelos a SEUR por separado.");
+  // Apunta qué pedidos iban en el fichero, para avisar de los que entren
+  // después (Jennifer, 2026-12-04, BEZEN12501/12498).
+  const idsDescargados = [...new Set(d.filas.map((f, i) => filasTodas.includes(f) ? String((d.rowOrderIds || [])[i]) : null).filter(x => x && x !== "undefined"))];
+  await fetch("/api/cargas/seur/descargado", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cargaId, orderIds: idsDescargados }) }).catch(() => {});
+  if (typeof loadSeur === "function") loadSeur();
+}
+// Reposición recibida con la carga de Furniture de HOY aún abierta (Jennifer,
+// 2026-12-04, REP10002352268-A: "mejor que me pregunte si es el mismo día,
+// para que no se queden perdidos"). Por defecto va a la siguiente carga.
+async function preguntarCargaHoyFurniture(cf) {
+  if (!cf || !cf.hoy || !cf.backorderId) return false;
+  const f = s => String(s || "").split("-").reverse().join("/");
+  if (!confirm("Reposición recibida y metida en la carga de Furniture del " + (cf.dia || "").toLowerCase() + " " + f(cf.fecha) + ".\\n\\n¿Va mejor en la carga de HOY (" + (cf.hoy.dia || "").toLowerCase() + " " + f(cf.hoy.fecha) + "), que sigue abierta?\\n\\nAceptar = HOY (todavía no han venido a recoger)\\nCancelar = se queda en la del " + f(cf.fecha))) return false;
+  const r = await fetch("/api/cargas/furniture/mover", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ backorderId: cf.backorderId, cargaId: cf.hoy.id }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || d.ok === false) { alert(d.error || "No se ha podido pasar a la carga de hoy. Muévela a mano desde Furniture."); return false; }
+  mostrarAvisoBreve("Metida en la carga de Furniture de HOY. Si ya habías descargado el fichero, sale como NUEVA: descárgala.");
+  backorders = await (await fetch("/api/inventario/pendientes")).json();
+  return true;
+}
+// Envíos de una carga SEUR que entraron después de descargar su fichero y
+// aún no tienen etiqueta (Jennifer, 2026-12-04).
+function seurSinEtiquetaTrasDescarga(carga, filas) {
+  if (!carga.descargado) return [];
+  const ya = new Set(carga.descargado.orderIds || []);
+  return filas.filter(({ o, backorder }) => !ya.has(String(o.id)) && !(backorder && backorder.recordatorioSeur) && !(o.seurTracking && o.seurTracking.length));
 }
 
 // Une los dos orígenes de envío de una carga de SEUR: pedidos que se
@@ -16947,6 +16986,7 @@ document.getElementById("reposicion-modal-confirmar").addEventListener("click", 
   alert(deStock > 0
     ? "Reposición registrada (una sola línea de " + unidades + " ud.) — " + deStock + " ya en stock" + (unidades > deStock ? ", pedir " + (unidades - deStock) + " a fábrica." : " (no hace falta pedir a fábrica)." + enCargaSeur)
     : "Reposición registrada — ya está en Proveedores pendientes.");
+  if (body.cargaFurniture) await preguntarCargaHoyFurniture(body.cargaFurniture);
   await loadOrders();
   if (document.getElementById("view-pendientes").style.display !== "none") loadPendientes();
 });
@@ -20309,9 +20349,10 @@ async function handleFetch(request, env) {
         const cargas = await env.ORDERS_STORE.get(env.ORDERS_STORE.idFromName("shopify")).fetch("https://do/cargas").then((r) => r.json());
         const hoy = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Madrid" });
         const proxima = cargas.filter((c) => (c.tipo || "furniture") === "furniture" && c.estado === "abierta" && c.fecha > hoy).sort((a, b) => a.fecha.localeCompare(b.fecha))[0];
+        const cargaHoyFur = cargas.find((c) => (c.tipo || "furniture") === "furniture" && c.estado === "abierta" && c.fecha === hoy);
         if (proxima) {
           const add = await inventoryStub(env).fetch("https://do/admin/reposicion/carga-add", { method: "POST", body: JSON.stringify({ id: entry.id, cargaId: proxima.id }) });
-          if (add.ok) { entry.cargaId = proxima.id; entry.cargaFurniture = { fecha: proxima.fecha, dia: proxima.dia }; }
+          if (add.ok) { entry.cargaId = proxima.id; entry.cargaFurniture = { fecha: proxima.fecha, dia: proxima.dia, backorderId: entry.id, hoy: cargaHoyFur ? { id: cargaHoyFur.id, fecha: cargaHoyFur.fecha, dia: cargaHoyFur.dia } : null }; }
         }
         return Response.json(entry);
       }
@@ -20395,9 +20436,10 @@ async function handleFetch(request, env) {
           const cargas = await env.ORDERS_STORE.get(env.ORDERS_STORE.idFromName("shopify")).fetch("https://do/cargas").then((r) => r.json());
           const hoy = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Madrid" });
           const proxima = cargas.filter((c) => (c.tipo || "furniture") === "furniture" && c.estado === "abierta" && c.fecha > hoy).sort((a, b) => a.fecha.localeCompare(b.fecha))[0];
+        const cargaHoyFur = cargas.find((c) => (c.tipo || "furniture") === "furniture" && c.estado === "abierta" && c.fecha === hoy);
           if (proxima) {
             const add = await inventoryStub(env).fetch("https://do/admin/reposicion/carga-add", { method: "POST", body: JSON.stringify({ id: entry.id, cargaId: proxima.id }) });
-            if (add.ok) data.cargaFurniture = { fecha: proxima.fecha, dia: proxima.dia };
+            if (add.ok) data.cargaFurniture = { fecha: proxima.fecha, dia: proxima.dia, backorderId: entry.id, hoy: cargaHoyFur ? { id: cargaHoyFur.id, fecha: cargaHoyFur.fecha, dia: cargaHoyFur.dia } : null };
           }
         }
       }
@@ -20631,9 +20673,10 @@ async function handleFetch(request, env) {
           const cargas = await stubOrders.fetch("https://do/cargas").then((r) => r.json());
           const hoy = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Madrid" });
           const proxima = cargas.filter((c) => (c.tipo || "furniture") === "furniture" && c.estado === "abierta" && c.fecha > hoy).sort((a, b) => a.fecha.localeCompare(b.fecha))[0];
+        const cargaHoyFur = cargas.find((c) => (c.tipo || "furniture") === "furniture" && c.estado === "abierta" && c.fecha === hoy);
           if (proxima) {
             const add = await inventoryStub(env).fetch("https://do/admin/reposicion/carga-add", { method: "POST", body: JSON.stringify({ id: entry.id, cargaId: proxima.id }) });
-            if (add.ok) result.cargaFurniture = { fecha: proxima.fecha, dia: proxima.dia };
+            if (add.ok) result.cargaFurniture = { fecha: proxima.fecha, dia: proxima.dia, backorderId: entry.id, hoy: cargaHoyFur ? { id: cargaHoyFur.id, fecha: cargaHoyFur.fecha, dia: cargaHoyFur.dia } : null };
           }
         }
       }
@@ -22305,6 +22348,12 @@ async function handleFetch(request, env) {
       const res = backorderId
         ? await inventoryStub(env).fetch("https://do/backorders/set-carga", { method: "POST", body: JSON.stringify({ id: backorderId, cargaId: destino.id }) })
         : await stub.fetch("https://do/cargas/seur/mover-pedido", { method: "POST", body: JSON.stringify({ orderId, cargaId: destino.id }) });
+      return new Response(await res.text(), { status: res.status, headers: { "content-type": "application/json" } });
+    }
+
+    if (url.pathname === "/api/cargas/seur/descargado" && request.method === "POST") {
+      const stub = env.ORDERS_STORE.get(env.ORDERS_STORE.idFromName("shopify"));
+      const res = await stub.fetch("https://do/cargas/seur/descargado", { method: "POST", body: await request.text() });
       return new Response(await res.text(), { status: res.status, headers: { "content-type": "application/json" } });
     }
 

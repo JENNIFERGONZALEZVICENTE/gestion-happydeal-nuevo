@@ -2716,6 +2716,21 @@ export class OrdersStore {
       return Response.json({ ok: true });
     }
 
+    // Qué pedidos iban en el fichero SEUR descargado (Jennifer, 2026-12-04,
+    // BEZEN12501/12498: entraron en la carga después de hacer las etiquetas
+    // y nadie se enteró). Se acumulan las descargas (parciales incluidas).
+    if (url.pathname === "/cargas/seur/descargado" && request.method === "POST") {
+      const { cargaId, orderIds } = await request.json();
+      const cargas = (await this.state.storage.get("cargas")) || [];
+      const carga = cargas.find((c) => c.id === cargaId && c.tipo === "seur");
+      if (!carga) return new Response("not found", { status: 404 });
+      const previos = (carga.descargado && carga.descargado.orderIds) || [];
+      carga.descargado = { fecha: new Date().toISOString(), orderIds: [...new Set([...previos, ...(orderIds || []).map(String)])] };
+      await this.state.storage.put("cargas", cargas);
+      this.broadcast();
+      return Response.json({ ok: true, descargado: carga.descargado });
+    }
+
     if (url.pathname === "/orders/casos-revisar/nota" && request.method === "POST") {
       const { orderId, tipo, key, nota } = await request.json();
       const orders = (await this.state.storage.get("orders")) || {};
