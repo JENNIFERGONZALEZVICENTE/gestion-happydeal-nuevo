@@ -10,6 +10,7 @@ import { paginaPresupuesto, paginaNoDisponible, elegirResena, resenasDeHtml } fr
 import { paginaVacaciones, paginaVacNoDisponible, fechaCorta as fechaVac, VAC_AVISO_PARA, FECHAS_RECORDATORIO_VAC, claveVac, textoRecordatorioVac, textoJustificanteVac, restarDias } from "./vacaciones.js";
 import { TIPOS_FICHAJE, hashEquipo, tokenEquipoDeCookie, cookieEquipo } from "./fichajes.js";
 import { rutasFotosSeur, limpiarFotosSeur } from "./fotos-seur.js";
+import { APP_ICONO_192, APP_ICONO_512 } from "./app-icono.js";
 
 // Interruptor de Fase 2 de cada "marketplace" (Carrefour, Jennifer,
 // 2026-09-17, activado parcialmente 2026-09-19; generalizado el mismo día
@@ -1396,6 +1397,10 @@ function renderPage(modo) {
 <head>
 <meta charset="utf-8" />
 <title>${ventas ? "Ventas · Bezen" : "Gestión HappyDeal · Pedidos"}</title>
+<link rel="manifest" href="/app-manifest.json" />
+<link rel="apple-touch-icon" href="/app-icono-192.png" />
+<meta name="apple-mobile-web-app-title" content="Bezen" />
+<meta name="theme-color" content="#0f766e" />
 ${ventas ? "<script>window.MODO_VENTAS = true;</script>" : ""}
 <style>
   /* Pestaña aparte de Ventas (Jennifer, 2026-11-12): solo presupuestos y WhatsApp. */
@@ -20046,6 +20051,17 @@ async function candidatosCargaSeur(env, cargaId) {
 async function handleFetch(request, env) {
     const url = new URL(request.url);
 
+    // El programa como app en el móvil, con el logo be·zen (Jennifer, 2026-12-04):
+    // solo para consultar, necesita conexión.
+    if (url.pathname === "/app-manifest.json") {
+      return new Response(JSON.stringify({ name: "Bezen · Gestión", short_name: "Bezen", start_url: "/", scope: "/", display: "standalone", background_color: "#ffffff", theme_color: "#0f766e",
+        icons: [{ src: "/app-icono-192.png", sizes: "192x192", type: "image/png", purpose: "any" }, { src: "/app-icono-512.png", sizes: "512x512", type: "image/png", purpose: "any" }] }), { headers: { "content-type": "application/manifest+json" } });
+    }
+    if (url.pathname === "/app-icono-192.png" || url.pathname === "/app-icono-512.png") {
+      const b = atob(url.pathname.includes("192") ? APP_ICONO_192 : APP_ICONO_512);
+      return new Response(Uint8Array.from(b, (c) => c.charCodeAt(0)), { headers: { "content-type": "image/png" } });
+    }
+
     // Fotos de las cargas de SEUR (Jennifer, 2026-12-04) — ver fotos-seur.js.
     if (url.pathname.startsWith("/fotos-seur") || url.pathname.startsWith("/api/seur-fotos")) {
       const r = await rutasFotosSeur(request, env, url, {
@@ -22657,6 +22673,8 @@ const RUTAS_PUBLICAS = [
   /^\/p\/[a-z0-9]{16,40}$/, /^\/presupuesto-logo\.png$/,
   /^\/vacaciones\/[a-f0-9]{24}$/, /^\/api\/vac\/[a-f0-9]{24}(\/solicitar|\/cancelar|\/justificante|\/fichaje|\/fichar)?$/,
   /^\/webhooks\/shopify\/orders$/, /^\/favicon\.ico$/,
+  // El móvil pide el manifiesto y los iconos sin la cookie de acceso.
+  /^\/app-manifest\.json$/, /^\/app-icono-(192|512)\.png$/, /^\/fotos-seur\/(manifest\.json|icono-(192|512)\.png)$/,
 ];
 async function firmaAcceso(clave) {
   const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(clave), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
