@@ -25,3 +25,7 @@ crons = ["0 * * * *"]
 [[r2_buckets]]
 binding = "IMAGENES"
 bucket_name = "happydeal-imagenes"
+
+# Fotos de cargas SEUR (2026-12-04): IA de Cloudflare para leer las etiquetas (cupo gratis diario).
+[ai]
+binding = "AI"

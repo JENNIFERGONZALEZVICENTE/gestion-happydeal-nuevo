@@ -1,0 +1,424 @@
+// Fotos de las cargas de SEUR (Jennifer, 2026-12-04): "cuando hacemos las
+// cargas de Seur hacemos fotografías de todo lo que sale para poder ir al
+// archivo... si hay que reclamar algo a seur". Se hacen con 3 móviles y se
+// quedaban en la galería de cada uno.
+// - Los chicos suben todas las fotos de golpe ("si les digo de pinchar cada
+//   envío con su foto igual les parece un rollo... cuando son 50 envíos").
+// - La IA de Cloudflare (Workers AI, cupo GRATIS diario) lee la "Ref. Exp."
+//   y el destinatario de la etiqueta y la foto se asigna sola a su envío.
+//   "No quiero pagar por hacer fotos ni almacenarlas": tope diario muy por
+//   debajo del cupo gratis; pasado el tope, la foto queda "sin identificar".
+// - También la foto del MANIFIESTO (el listado que firma el transportista):
+//   va a la carga, y al cerrarla se avisa si falta.
+// - Guardadas en R2 (gratis hasta 10 GB), comprimidas en el móvil, y se
+//   borran solas a los 6 meses.
+
+const PREFIJO = "seur-fotos/";
+const CONTADOR = "seur-fotos-ctl/contador-";
+const MODELO_IA = "@cf/meta/llama-4-scout-17b-16e-instruct"; // probado 5/5 con fotos reales, ~50 neuronas/foto
+const TOPE_IA_DIA = 150; // cupo gratis ≈ 10.000 neuronas/día ≈ 200 fotos
+const DIAS_GUARDADO = 183;
+const USUARIOS = ["JENNIFER", "SERGIO", "ALMACÉN"];
+
+const json = (d, status = 200) => Response.json(d, { status });
+const hoyMadrid = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Madrid" });
+const KEY_OK = /^seur-fotos\/[A-Za-z0-9-]+\/[A-Za-z0-9-]+\.jpg$/;
+
+function metaDe(obj) {
+  const m = obj.customMetadata || {};
+  return {
+    key: obj.key, cargaId: m.cargaId || "", tipo: m.tipo || "sin-identificar", ref: m.ref || "", orderId: m.orderId || "",
+    nombre: m.nombre || "", usuario: m.usuario || "", fecha: m.fecha || (obj.uploaded ? new Date(obj.uploaded).toISOString() : ""),
+    leido: m.leido || "", auto: m.auto === "1", motivo: m.motivo || "",
+  };
+}
+function metaA(f) {
+  const out = {};
+  for (const k of ["cargaId", "tipo", "ref", "orderId", "nombre", "usuario", "fecha", "leido", "motivo"]) if (f[k]) out[k] = String(f[k]).slice(0, 300);
+  if (f.auto) out.auto = "1";
+  return out;
+}
+
+// --- Asignación: lo que leyó la IA contra los envíos de la carga ---
+const norm = (s) => String(s || "").toUpperCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Z0-9]/g, "");
+// Letras/números que se confunden al leer (1244B ↔ 12448).
+const CONFUSION = { B: "8", O: "0", Q: "0", D: "0", I: "1", L: "1", S: "5", Z: "2", G: "6" };
+const sinConfusion = (s) => norm(s).replace(/[BOQDILSZG]/g, (c) => CONFUSION[c]);
+function distancia(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 9;
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+const palabras = (s) => String(s || "").toUpperCase().normalize("NFD").replace(/[̀-ͯ]/g, "").split(/[^A-Z0-9]+/).filter((p) => p.length >= 3);
+export function asignarEnvio(leido, candidatos) {
+  const ref = norm(leido.ref);
+  const unico = (lista) => {
+    const porRef = new Map(lista.map((c) => [c.ref, c]));
+    return porRef.size === 1 ? [...porRef.values()][0] : null;
+  };
+  if (ref.length >= 5) {
+    let m = unico(candidatos.filter((c) => norm(c.ref) === ref));
+    if (m) return { envio: m, motivo: "referencia" };
+    m = unico(candidatos.filter((c) => sinConfusion(c.ref) === sinConfusion(ref)));
+    if (m) return { envio: m, motivo: "referencia" };
+    if (ref.length >= 8) {
+      m = unico(candidatos.filter((c) => distancia(sinConfusion(c.ref), sinConfusion(ref)) <= 1));
+      if (m) return { envio: m, motivo: "referencia aproximada" };
+    }
+  }
+  const pal = new Set(palabras(leido.destinatario));
+  if (pal.size) {
+    const m = unico(candidatos.filter((c) => palabras(c.nombre).filter((p) => pal.has(p)).length >= Math.min(2, palabras(c.nombre).length)));
+    if (m) return { envio: m, motivo: "nombre" };
+  }
+  return null;
+}
+
+async function leerConIA(env, bytes) {
+  if (!env.AI) return { error: "IA no disponible" };
+  const hoy = hoyMadrid();
+  const ctl = await env.IMAGENES.get(CONTADOR + hoy);
+  const usados = ctl ? Number(await ctl.text()) || 0 : 0;
+  if (usados >= TOPE_IA_DIA) return { error: "tope diario gratis alcanzado" };
+  await env.IMAGENES.put(CONTADOR + hoy, String(usados + 1));
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  const prompt = "This photo shows a SEUR shipping label stuck on a package. Read the text after 'Ref. Exp..:' and the recipient name under 'DESTINATARIO:'. "
+    + "If the photo instead shows a SEUR manifest (a printed sheet listing several shipments, usually titled MANIFIESTO, signed by the driver), set manifiesto to true and leave ref empty. "
+    + 'Reply ONLY with JSON: {"ref":"...","destinatario":"...","manifiesto":false}';
+  try {
+    const r = await env.AI.run(MODELO_IA, {
+      messages: [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: "data:image/jpeg;base64," + btoa(bin) } }] }],
+      max_tokens: 120,
+    });
+    const texto = String((r && r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content) || (r && r.response) || "");
+    const m = texto.match(/\{[\s\S]*\}/);
+    const d = m ? JSON.parse(m[0]) : {};
+    return { ref: String(d.ref || "").trim(), destinatario: String(d.destinatario || "").trim(), manifiesto: d.manifiesto === true || d.manifiesto === "true" };
+  } catch (e) {
+    return { error: "no se pudo leer" };
+  }
+}
+
+async function clasificar(env, bytes, candidatos) {
+  const l = await leerConIA(env, bytes);
+  if (l.error) return { tipo: "sin-identificar", motivo: l.error };
+  const leido = [l.ref, l.destinatario].filter(Boolean).join(" · ");
+  if (l.manifiesto && !l.ref) return { tipo: "manifiesto", leido: leido || "manifiesto", auto: true };
+  const a = asignarEnvio(l, candidatos);
+  if (a) return { tipo: "etiqueta", ref: a.envio.ref, orderId: String(a.envio.orderId || ""), nombre: a.envio.nombre || "", leido, auto: true, motivo: a.motivo };
+  if (l.manifiesto) return { tipo: "manifiesto", leido, auto: true };
+  return { tipo: "sin-identificar", leido, motivo: leido ? "no coincide con ningún envío de la carga" : "no se lee la etiqueta" };
+}
+
+async function listarCarga(env, cargaId) {
+  const out = [];
+  let cursor;
+  do {
+    const l = await env.IMAGENES.list({ prefix: PREFIJO + cargaId + "/", include: ["customMetadata"], cursor, limit: 1000 });
+    out.push(...l.objects.map(metaDe));
+    cursor = l.truncated ? l.cursor : null;
+  } while (cursor);
+  return out.sort((a, b) => a.fecha.localeCompare(b.fecha));
+}
+
+// Borra lo de más de 6 meses. Una vez al día (pasada de las 4:00 de Madrid).
+export async function limpiarFotosSeur(env, event) {
+  if (!env.IMAGENES) return;
+  const hora = Number(new Date(event && event.scheduledTime ? event.scheduledTime : Date.now()).toLocaleString("en-GB", { timeZone: "Europe/Madrid", hour: "2-digit", hour12: false }));
+  if (hora !== 4) return;
+  const limite = Date.now() - DIAS_GUARDADO * 86400000;
+  for (const prefix of [PREFIJO, CONTADOR]) {
+    let cursor;
+    do {
+      const l = await env.IMAGENES.list({ prefix, cursor, limit: 1000 });
+      const viejas = l.objects.filter((o) => new Date(o.uploaded).getTime() < (prefix === CONTADOR ? Date.now() - 7 * 86400000 : limite)).map((o) => o.key);
+      for (let i = 0; i < viejas.length; i += 1000) await env.IMAGENES.delete(viejas.slice(i, i + 1000));
+      cursor = l.truncated ? l.cursor : null;
+    } while (cursor);
+  }
+}
+
+export async function rutasFotosSeur(request, env, url, { candidatosCarga, cargasSeur }) {
+  const p = url.pathname;
+  if (p === "/fotos-seur") return new Response(paginaMovil(), { headers: { "content-type": "text/html; charset=utf-8" } });
+  if (p === "/fotos-seur/cliente.js") return new Response(CLIENTE_PC, { headers: { "content-type": "application/javascript; charset=utf-8" } });
+  if (!p.startsWith("/api/seur-fotos")) return null;
+  if (!env.IMAGENES) return json({ ok: false, error: "Almacén de fotos no configurado." }, 500);
+  const ruta = p.slice("/api/seur-fotos".length);
+
+  // Cargas de SEUR de estos días, para elegir en el móvil.
+  if (ruta === "/cargas" && request.method === "GET") {
+    const hoy = hoyMadrid();
+    const desde = new Date(Date.now() - 10 * 86400000).toLocaleDateString("en-CA", { timeZone: "Europe/Madrid" });
+    const lista = (await cargasSeur()).filter((c) => c.fecha >= desde && c.fecha <= hoy).sort((a, b) => b.fecha.localeCompare(a.fecha))
+      .map((c) => ({ id: c.id, fecha: c.fecha, dia: c.dia || "", estado: c.estado }));
+    return json({ ok: true, hoy, cargas: lista, usuarios: USUARIOS });
+  }
+  if (ruta === "/candidatos" && request.method === "GET") {
+    const cargaId = url.searchParams.get("cargaId") || "";
+    return json({ ok: true, envios: await candidatosCarga(cargaId) });
+  }
+  if (ruta === "" && request.method === "GET") {
+    const cargaId = url.searchParams.get("cargaId") || "";
+    if (!/^[A-Za-z0-9-]+$/.test(cargaId)) return json({ ok: false, error: "Falta la carga." }, 400);
+    return json({ ok: true, fotos: await listarCarga(env, cargaId) });
+  }
+  if (ruta === "/img" && request.method === "GET") {
+    const key = url.searchParams.get("key") || "";
+    if (!KEY_OK.test(key)) return new Response("No existe", { status: 404 });
+    const obj = await env.IMAGENES.get(key);
+    if (!obj) return new Response("No existe", { status: 404 });
+    return new Response(obj.body, { headers: { "content-type": "image/jpeg" } });
+  }
+  if (ruta === "/subir" && request.method === "POST") {
+    const cargaId = url.searchParams.get("cargaId") || "";
+    if (!/^[A-Za-z0-9-]+$/.test(cargaId)) return json({ ok: false, error: "Falta la carga." }, 400);
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    if (!bytes.length || bytes.length > 4 * 1024 * 1024) return json({ ok: false, error: "Foto vacía o demasiado grande." }, 400);
+    const key = PREFIJO + cargaId + "/" + Date.now().toString(36) + "-" + crypto.randomUUID().slice(0, 8) + ".jpg";
+    const base = { cargaId, usuario: (url.searchParams.get("usuario") || "").slice(0, 30), fecha: new Date().toISOString() };
+    const c = await clasificar(env, bytes, await candidatosCarga(cargaId));
+    const obj = await env.IMAGENES.put(key, bytes, { httpMetadata: { contentType: "image/jpeg" }, customMetadata: metaA({ ...base, ...c }) });
+    return json({ ok: true, foto: metaDe(obj) });
+  }
+  // Volver a leer con la IA (las que quedaron sin identificar).
+  if (ruta === "/releer" && request.method === "POST") {
+    const d = await request.json().catch(() => ({}));
+    if (!KEY_OK.test(d.key || "")) return json({ ok: false, error: "No existe" }, 404);
+    const obj = await env.IMAGENES.get(d.key);
+    if (!obj) return json({ ok: false, error: "No existe" }, 404);
+    const bytes = new Uint8Array(await obj.arrayBuffer());
+    const m = metaDe(obj);
+    const c = await clasificar(env, bytes, await candidatosCarga(m.cargaId));
+    const nuevo = await env.IMAGENES.put(d.key, bytes, { httpMetadata: { contentType: "image/jpeg" }, customMetadata: metaA({ cargaId: m.cargaId, usuario: m.usuario, fecha: m.fecha, ...c }) });
+    return json({ ok: true, foto: metaDe(nuevo) });
+  }
+  // Asignar a mano: { key, tipo: "etiqueta"|"manifiesto"|"sin-identificar", ref, orderId, nombre }.
+  if (ruta === "/asignar" && request.method === "POST") {
+    const d = await request.json().catch(() => ({}));
+    if (!KEY_OK.test(d.key || "")) return json({ ok: false, error: "No existe" }, 404);
+    const obj = await env.IMAGENES.get(d.key);
+    if (!obj) return json({ ok: false, error: "No existe" }, 404);
+    const m = metaDe(obj);
+    const tipo = ["etiqueta", "manifiesto", "sin-identificar"].includes(d.tipo) ? d.tipo : "sin-identificar";
+    const f = { cargaId: m.cargaId, usuario: m.usuario, fecha: m.fecha, leido: m.leido, tipo, motivo: "a mano" + (d.usuario ? " (" + d.usuario + ")" : "") };
+    if (tipo === "etiqueta") Object.assign(f, { ref: d.ref, orderId: d.orderId, nombre: d.nombre });
+    const nuevo = await env.IMAGENES.put(d.key, await obj.arrayBuffer(), { httpMetadata: { contentType: "image/jpeg" }, customMetadata: metaA(f) });
+    return json({ ok: true, foto: metaDe(nuevo) });
+  }
+  if (ruta === "/borrar" && request.method === "POST") {
+    const d = await request.json().catch(() => ({}));
+    if (!KEY_OK.test(d.key || "")) return json({ ok: false, error: "No existe" }, 404);
+    await env.IMAGENES.delete(d.key);
+    return json({ ok: true });
+  }
+  return json({ ok: false, error: "Ruta no encontrada" }, 404);
+}
+
+// ===================== Página del móvil =====================
+function paginaMovil() {
+  return '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+    + '<meta name="robots" content="noindex"><meta name="theme-color" content="#166534"><title>Fotos carga SEUR</title>'
+    + '<style>' + CSS_MOVIL + '</style></head><body>'
+    + '<header>📸 Fotos carga SEUR</header><main>'
+    + '<label>¿Quién eres?<select id="usuario"></select></label>'
+    + '<label>Carga<select id="carga"></select></label>'
+    + '<div class="botones"><label class="btn verde">📷 Hacer foto<input id="cam" type="file" accept="image/*" capture="environment" hidden></label>'
+    + '<label class="btn">🖼️ Subir de la galería<input id="gal" type="file" accept="image/*" multiple hidden></label></div>'
+    + '<p class="ayuda">Haz las fotos con la etiqueta de SEUR bien visible y una del <b>manifiesto</b> firmado. No hace falta elegir el envío: se asignan solas.</p>'
+    + '<div id="estado"></div><div id="cola"></div><h3 id="tit-resumen"></h3><div id="resumen"></div></main>'
+    + '<script>' + JS_MOVIL + '</script></body></html>';
+}
+
+const CSS_MOVIL = 'body{font-family:system-ui,"Segoe UI",Arial,sans-serif;margin:0;background:#f1f5f9;color:#0f172a}'
+  + 'header{background:#166534;color:#fff;font-size:19px;font-weight:700;padding:14px 16px;position:sticky;top:0;z-index:2}'
+  + 'main{padding:14px;max-width:640px;margin:0 auto}label{display:block;font-size:13px;color:#475569;margin-bottom:10px}'
+  + 'select{display:block;width:100%;margin-top:4px;padding:10px;font-size:16px;border:1px solid #cbd5e1;border-radius:8px;background:#fff}'
+  + '.botones{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:6px 0}.btn{display:block;text-align:center;padding:16px 8px;border-radius:10px;background:#fff;border:2px solid #166534;color:#166534;font-weight:700;font-size:15px;margin:0}'
+  + '.btn.verde{background:#166534;color:#fff}.ayuda{font-size:13px;color:#64748b;margin:8px 0 12px}'
+  + '.foto{display:flex;gap:10px;align-items:center;background:#fff;border-radius:10px;padding:8px;margin-bottom:8px;box-shadow:0 1px 3px #0001}'
+  + '.foto img{width:64px;height:64px;object-fit:cover;border-radius:6px;flex:none}.foto .t{font-size:14px;flex:1;min-width:0}.foto select{font-size:14px;padding:6px}'
+  + '.ok{color:#166534;font-weight:700}.man{color:#1d4ed8;font-weight:700}.no{color:#b45309;font-weight:700}.err{color:#b91c1c;font-weight:700}'
+  + '#estado{font-size:14px;margin:8px 0}.env{font-size:14px;padding:6px 8px;border-bottom:1px solid #e2e8f0;background:#fff}.env.sin{color:#b45309}h3{font-size:15px;margin:18px 0 6px}';
+
+const JS_MOVIL = String.raw`
+var $ = function (id) { return document.getElementById(id); };
+var envios = [], cola = [], trabajando = false, fotosCarga = [];
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+function fechaCorta(f) { return f.slice(8, 10) + "/" + f.slice(5, 7); }
+async function iniciar() {
+  var d = await (await fetch("/api/seur-fotos/cargas")).json();
+  if (!d.ok) { $("estado").innerHTML = '<span class="err">' + esc(d.error || "No se pudo cargar.") + "</span>"; return; }
+  var u = localStorage.getItem("fotosSeurUsuario") || "";
+  $("usuario").innerHTML = '<option value="">— Elige —</option>' + d.usuarios.map(function (x) { return '<option' + (x === u ? " selected" : "") + ">" + esc(x) + "</option>"; }).join("");
+  $("usuario").onchange = function () { localStorage.setItem("fotosSeurUsuario", this.value); };
+  if (!d.cargas.length) { $("carga").innerHTML = "<option value=''>No hay cargas de SEUR estos días</option>"; return; }
+  $("carga").innerHTML = d.cargas.map(function (c) { return '<option value="' + c.id + '">' + esc((c.fecha === d.hoy ? "HOY · " : "") + (c.dia || "") + " " + fechaCorta(c.fecha) + (c.estado === "cerrada" ? " (cerrada)" : "")) + "</option>"; }).join("");
+  $("carga").onchange = cargarCarga;
+  await cargarCarga();
+}
+async function cargarCarga() {
+  var id = $("carga").value; if (!id) return;
+  var r = await Promise.all([fetch("/api/seur-fotos/candidatos?cargaId=" + id).then(function (x) { return x.json(); }), fetch("/api/seur-fotos?cargaId=" + id).then(function (x) { return x.json(); })]);
+  envios = r[0].envios || []; fotosCarga = r[1].fotos || [];
+  pintarResumen();
+}
+function pintarResumen() {
+  var con = {}; var man = false;
+  fotosCarga.forEach(function (f) { if (f.tipo === "etiqueta") con[f.ref] = true; if (f.tipo === "manifiesto") man = true; });
+  var sin = envios.filter(function (e) { return !con[e.ref]; });
+  var sinId = fotosCarga.filter(function (f) { return f.tipo === "sin-identificar"; }).length;
+  $("tit-resumen").textContent = (envios.length - sin.length) + " de " + envios.length + " envíos con foto · Manifiesto " + (man ? "✅" : "❌ falta") + (sinId ? " · " + sinId + " sin identificar" : "");
+  $("resumen").innerHTML = sin.map(function (e) { return '<div class="env sin">⏳ ' + esc(e.ref) + " · " + esc(e.nombre) + "</div>"; }).join("");
+}
+function opcionesEnvio() { return '<option value="">¿De qué envío es?</option><option value="__man">📄 Es el manifiesto</option>' + envios.map(function (e, i) { return '<option value="' + i + '">' + esc(e.ref + " · " + e.nombre) + "</option>"; }).join(""); }
+function textoFoto(f) {
+  if (f.tipo === "etiqueta") return '<span class="ok">✅ ' + esc(f.ref) + "</span><br>" + esc(f.nombre);
+  if (f.tipo === "manifiesto") return '<span class="man">📄 Manifiesto</span>';
+  return '<span class="no">❓ Sin identificar</span>' + (f.leido ? "<br><small>Leído: " + esc(f.leido) + "</small>" : "") + '<br><select class="asig">' + opcionesEnvio() + "</select>";
+}
+function comprimir(file) {
+  return new Promise(function (ok, ko) {
+    var img = new Image(); var u = URL.createObjectURL(file);
+    img.onload = function () {
+      var max = 1600, w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, max / Math.max(w, h));
+      var c = document.createElement("canvas"); c.width = Math.round(w * k); c.height = Math.round(h * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(u);
+      c.toBlob(function (b) { b ? ok(b) : ko(new Error("No se pudo preparar la foto")); }, "image/jpeg", 0.78);
+    };
+    img.onerror = function () { URL.revokeObjectURL(u); ko(new Error("Formato de foto no válido")); };
+    img.src = u;
+  });
+}
+function anadir(files) {
+  if (!$("usuario").value) { alert("Elige primero quién eres."); return; }
+  if (!$("carga").value) { alert("No hay carga elegida."); return; }
+  Array.prototype.forEach.call(files, function (file) {
+    var div = document.createElement("div"); div.className = "foto";
+    div.innerHTML = '<img alt=""><div class="t">⏳ En cola…</div>';
+    div.querySelector("img").src = URL.createObjectURL(file);
+    $("cola").prepend(div);
+    cola.push({ file: file, div: div, cargaId: $("carga").value });
+  });
+  procesar();
+}
+async function procesar() {
+  if (trabajando) return; trabajando = true;
+  while (cola.length) {
+    var it = cola.shift(); var t = it.div.querySelector(".t");
+    $("estado").textContent = "Subiendo y leyendo… quedan " + (cola.length + 1);
+    try {
+      t.textContent = "⬆️ Subiendo y leyendo la etiqueta…";
+      var blob = await comprimir(it.file);
+      var r = await fetch("/api/seur-fotos/subir?cargaId=" + encodeURIComponent(it.cargaId) + "&usuario=" + encodeURIComponent($("usuario").value), { method: "POST", headers: { "content-type": "image/jpeg" }, body: blob });
+      var d = await r.json().catch(function () { return {}; });
+      if (!r.ok || !d.ok) throw new Error(d.error || "Error al subir");
+      if (it.cargaId === $("carga").value) fotosCarga.push(d.foto);
+      t.innerHTML = textoFoto(d.foto); enlazarAsignar(it.div, d.foto);
+    } catch (e) { t.innerHTML = '<span class="err">⚠ ' + esc(e.message) + "</span> — vuelve a subirla"; }
+    pintarResumen();
+  }
+  $("estado").textContent = "✅ Todo subido."; trabajando = false;
+}
+function enlazarAsignar(div, foto) {
+  var s = div.querySelector(".asig"); if (!s) return;
+  s.onchange = async function () {
+    if (!s.value) return;
+    var body = s.value === "__man" ? { key: foto.key, tipo: "manifiesto" } : { key: foto.key, tipo: "etiqueta", ref: envios[+s.value].ref, orderId: String(envios[+s.value].orderId || ""), nombre: envios[+s.value].nombre };
+    body.usuario = $("usuario").value;
+    var d = await (await fetch("/api/seur-fotos/asignar", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
+    if (!d.ok) { alert(d.error || "No se pudo asignar."); return; }
+    fotosCarga = fotosCarga.map(function (f) { return f.key === foto.key ? d.foto : f; });
+    div.querySelector(".t").innerHTML = textoFoto(d.foto); pintarResumen();
+  };
+}
+$("cam").onchange = function () { anadir(this.files); this.value = ""; };
+$("gal").onchange = function () { anadir(this.files); this.value = ""; };
+window.addEventListener("beforeunload", function (e) { if (trabajando) { e.preventDefault(); e.returnValue = ""; } });
+iniciar();
+`;
+
+// ===================== Panel en el programa (PC) =====================
+const CLIENTE_PC = String.raw`
+(function () {
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function img(f) { return '<a href="/api/seur-fotos/img?key=' + encodeURIComponent(f.key) + '" target="_blank" title="' + esc((f.usuario || "") + " · " + new Date(f.fecha).toLocaleString("es-ES")) + '"><img src="/api/seur-fotos/img?key=' + encodeURIComponent(f.key) + '" style="width:96px;height:96px;object-fit:cover;border-radius:6px;border:1px solid #cbd5e1" loading="lazy"></a>'; }
+  async function datos(cargaId) {
+    var r = await Promise.all([fetch("/api/seur-fotos/candidatos?cargaId=" + cargaId).then(function (x) { return x.json(); }), fetch("/api/seur-fotos?cargaId=" + cargaId).then(function (x) { return x.json(); })]);
+    return { envios: r[0].envios || [], fotos: r[1].fotos || [] };
+  }
+  var overlay = null, actual = null;
+  async function abrir(cargaId, titulo) {
+    actual = { cargaId: cargaId, titulo: titulo };
+    if (!overlay) {
+      overlay = document.createElement("div");
+      overlay.style.cssText = "position:fixed;inset:0;background:#0007;z-index:9999;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:30px 10px";
+      overlay.addEventListener("click", function (e) { if (e.target === overlay) overlay.style.display = "none"; });
+      document.body.appendChild(overlay);
+    }
+    overlay.style.display = "flex";
+    overlay.innerHTML = '<div style="background:#fff;border-radius:12px;padding:20px;max-width:1100px;width:100%">Cargando fotos…</div>';
+    var d = await datos(cargaId);
+    var porRef = {}; d.fotos.forEach(function (f) { if (f.tipo === "etiqueta") (porRef[f.ref] = porRef[f.ref] || []).push(f); });
+    var man = d.fotos.filter(function (f) { return f.tipo === "manifiesto"; });
+    var sinId = d.fotos.filter(function (f) { return f.tipo === "sin-identificar"; });
+    var refsCarga = {}; d.envios.forEach(function (e) { refsCarga[e.ref] = true; });
+    var otras = d.fotos.filter(function (f) { return f.tipo === "etiqueta" && !refsCarga[f.ref]; });
+    var conFoto = d.envios.filter(function (e) { return porRef[e.ref]; }).length;
+    var opciones = '<option value="">Asignar a…</option><option value="__man">📄 Es el manifiesto</option>' + d.envios.map(function (e, i) { return '<option value="' + i + '">' + esc(e.ref + " · " + e.nombre) + "</option>"; }).join("");
+    var h = '<div style="background:#fff;border-radius:12px;padding:20px;max-width:1100px;width:100%;box-shadow:0 10px 40px #0004">'
+      + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">📸 Fotos · ' + esc(titulo || "") + '</h2><div>'
+      + '<a href="/fotos-seur" target="_blank" class="secondary" style="margin-right:8px">Abrir la página del móvil</a><button type="button" id="fs-cerrar">Cerrar</button></div></div>'
+      + '<p style="margin:8px 0 14px;font-size:14px"><b>' + conFoto + " de " + d.envios.length + "</b> envíos con foto · Manifiesto " + (man.length ? "✅" : '<b style="color:#b91c1c">❌ falta</b>') + (sinId.length ? ' · <b style="color:#b45309">' + sinId.length + " sin identificar</b>" : "") + "</p>";
+    h += '<h3 style="margin:12px 0 6px">📄 Manifiesto</h3>' + (man.length ? '<div style="display:flex;gap:8px;flex-wrap:wrap">' + man.map(function (f) { return '<div>' + img(f) + '<br><button type="button" class="secondary fs-quitar" data-key="' + esc(f.key) + '" style="font-size:11px;padding:1px 6px">No es el manifiesto</button></div>'; }).join("") + "</div>" : '<p style="color:#b91c1c;margin:0">Falta la foto del manifiesto firmado por el transportista.</p>');
+    if (sinId.length) {
+      h += '<h3 style="margin:16px 0 6px;color:#b45309">❓ Sin identificar</h3><div style="display:flex;gap:12px;flex-wrap:wrap">' + sinId.map(function (f) {
+        return '<div style="width:200px;font-size:12px">' + img(f) + '<div style="color:#64748b">' + esc(f.leido ? "Leído: " + f.leido : (f.motivo || "")) + '</div><select class="fs-asig" data-key="' + esc(f.key) + '" style="width:100%;font-size:12px">' + opciones + '</select>'
+          + '<button type="button" class="secondary fs-releer" data-key="' + esc(f.key) + '" style="font-size:11px;padding:1px 6px;margin-top:3px">🔎 Volver a leer</button> <button type="button" class="secondary fs-borrar" data-key="' + esc(f.key) + '" style="font-size:11px;padding:1px 6px">🗑</button></div>';
+      }).join("") + "</div>";
+    }
+    h += '<h3 style="margin:16px 0 6px">📦 Envíos de la carga</h3><table style="width:100%;border-collapse:collapse;font-size:13px">' + d.envios.map(function (e) {
+      var fs = porRef[e.ref] || [];
+      return '<tr style="border-top:1px solid #e2e8f0"><td style="padding:6px;white-space:nowrap"><b>' + esc(e.ref) + '</b></td><td style="padding:6px">' + esc(e.nombre) + '</td><td style="padding:6px">' + (fs.length ? '<div style="display:flex;gap:6px;flex-wrap:wrap">' + fs.map(function (f) { return '<div>' + img(f) + '<br><button type="button" class="secondary fs-quitar" data-key="' + esc(f.key) + '" style="font-size:11px;padding:1px 6px" title="Esta foto no es de este envío">✕ No es de este</button></div>'; }).join("") + "</div>" : '<span style="color:#b45309">⏳ Sin foto</span>') + "</td></tr>";
+    }).join("") + "</table>";
+    if (otras.length) h += '<h3 style="margin:16px 0 6px">Otras fotos (envíos que ya no están en esta carga)</h3><div style="display:flex;gap:8px;flex-wrap:wrap">' + otras.map(function (f) { return '<div style="font-size:12px">' + img(f) + "<br>" + esc(f.ref) + "</div>"; }).join("") + "</div>";
+    h += '<p style="font-size:12px;color:#64748b;margin-top:14px">Las fotos se guardan 6 meses y después se borran solas.</p></div>';
+    overlay.innerHTML = h;
+    overlay.querySelector("#fs-cerrar").onclick = function () { overlay.style.display = "none"; };
+    var post = async function (ruta, body) { var r = await fetch("/api/seur-fotos/" + ruta, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); var j = await r.json().catch(function () { return {}; }); if (!r.ok || j.ok === false) alert(j.error || "No se pudo hacer."); return j; };
+    var usuario = (typeof currentUser !== "undefined" && currentUser) || "";
+    overlay.querySelectorAll(".fs-asig").forEach(function (s) { s.onchange = async function () {
+      if (!s.value) return;
+      var e = d.envios[+s.value];
+      await post("asignar", s.value === "__man" ? { key: s.dataset.key, tipo: "manifiesto", usuario: usuario } : { key: s.dataset.key, tipo: "etiqueta", ref: e.ref, orderId: String(e.orderId || ""), nombre: e.nombre, usuario: usuario });
+      abrir(actual.cargaId, actual.titulo);
+    }; });
+    overlay.querySelectorAll(".fs-quitar").forEach(function (b) { b.onclick = async function () { await post("asignar", { key: b.dataset.key, tipo: "sin-identificar", usuario: usuario }); abrir(actual.cargaId, actual.titulo); }; });
+    overlay.querySelectorAll(".fs-releer").forEach(function (b) { b.onclick = async function () { b.disabled = true; b.textContent = "Leyendo…"; await post("releer", { key: b.dataset.key }); abrir(actual.cargaId, actual.titulo); }; });
+    overlay.querySelectorAll(".fs-borrar").forEach(function (b) { b.onclick = async function () { if (!confirm("¿Borrar esta foto?")) return; await post("borrar", { key: b.dataset.key }); abrir(actual.cargaId, actual.titulo); }; });
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest(".fotos-seur-btn"); if (!b) return;
+    e.preventDefault(); abrir(b.dataset.id, b.dataset.titulo || "");
+  });
+  // Al cerrar una carga de SEUR: avisa si falta el manifiesto o hay envíos sin foto.
+  window.avisoFotosAlCerrarSeur = async function (cargaId) {
+    try {
+      var d = await datos(cargaId);
+      var con = {}; var man = false;
+      d.fotos.forEach(function (f) { if (f.tipo === "etiqueta") con[f.ref] = true; if (f.tipo === "manifiesto") man = true; });
+      var sin = d.envios.filter(function (e) { return !con[e.ref]; });
+      var sinId = d.fotos.filter(function (f) { return f.tipo === "sin-identificar"; }).length;
+      var avisos = [];
+      if (!man) avisos.push("❌ Falta la foto del MANIFIESTO firmado por el transportista.");
+      if (sin.length) avisos.push("⏳ " + sin.length + " envío(s) sin foto: " + sin.slice(0, 15).map(function (e) { return e.ref; }).join(", ") + (sin.length > 15 ? "…" : ""));
+      if (sinId) avisos.push("❓ " + sinId + " foto(s) sin identificar (asígnalas en 📸 Fotos).");
+      if (!avisos.length) return true;
+      return confirm("📸 Fotos de esta carga:\n\n" + avisos.join("\n\n") + "\n\n¿Cerrar la carga igualmente?");
+    } catch (err) { return true; }
+  };
+})();
+`;

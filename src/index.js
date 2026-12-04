@@ -9,6 +9,7 @@ import { PLANTILLA_MATERIAL_SEUR_B64, PLANTILLA_MATERIAL_SEUR_NOMBRE } from "./p
 import { paginaPresupuesto, paginaNoDisponible, elegirResena, resenasDeHtml } from "./presupuesto-publico.js";
 import { paginaVacaciones, paginaVacNoDisponible, fechaCorta as fechaVac, VAC_AVISO_PARA, FECHAS_RECORDATORIO_VAC, claveVac, textoRecordatorioVac, textoJustificanteVac, restarDias } from "./vacaciones.js";
 import { TIPOS_FICHAJE, hashEquipo, tokenEquipoDeCookie, cookieEquipo } from "./fichajes.js";
+import { rutasFotosSeur, limpiarFotosSeur } from "./fotos-seur.js";
 
 // Interruptor de Fase 2 de cada "marketplace" (Carrefour, Jennifer,
 // 2026-09-17, activado parcialmente 2026-09-19; generalizado el mismo día
@@ -16094,6 +16095,7 @@ function renderSeurCargas() {
           <h3 style="margin:0">\${formatSeurCargaTitulo(carga)}</h3>
           <button type="button" class="secondary descargar-seur-btn" data-id="\${carga.id}">Descargar fichero SEUR</button>
           <button type="button" class="secondary listado-almacen-seur-btn" data-id="\${carga.id}">Listado almacén</button>
+          <button type="button" class="secondary fotos-seur-btn" data-id="\${carga.id}" data-titulo="\${escapeAttr(formatSeurCargaTitulo(carga))}" title="Fotos de las etiquetas y del manifiesto de esta carga">📸 Fotos</button>
           <button type="button" class="secondary resumen-almacen-seur-btn" data-id="\${carga.id}" data-titulo="\${escapeAttr(formatCargaTitulo(carga))}" title="Manda al email del almacén el listado de esta carga en una etiqueta 15×10 para imprimir">📧 Enviar resumen al almacén (15×10)</button>
           <button type="button" class="cerrar-carga-seur-btn" data-id="\${carga.id}">Cerrar carga</button>
           <input type="search" class="buscar-carga-seur" data-id="\${carga.id}" placeholder="🔎 Buscar en esta carga (pedido, nombre, producto…)" style="min-width:280px" />
@@ -16130,6 +16132,7 @@ function renderSeurCargas() {
       if (!carga) return;
       const sinEt = seurSinEtiquetaTrasDescarga(carga, seurEnviosDeCarga(carga.id));
       if (sinEt.length && !confirm("⚠ " + sinEt.length + " envío(s) entraron en esta carga DESPUÉS de descargar el fichero SEUR y no tienen etiqueta:\\n\\n" + [...new Set(sinEt.map(f => f.backorder ? refLabel(f.backorder) : refLabel(f.o)))].join("\\n") + "\\n\\n¿Les has hecho la etiqueta? Si no, cancela y descárgalos (márcalos y Descargar fichero SEUR) o muévelos a otra carga.\\n\\n¿Cerrar igualmente?")) return;
+      if (window.avisoFotosAlCerrarSeur && !(await window.avisoFotosAlCerrarSeur(carga.id))) return;
       if (!confirm("¿Cerrar " + formatSeurCargaTitulo(carga) + "? Pasará al historial.")) return;
       await fetch("/api/cargas/close", {
         method: "POST",
@@ -16427,6 +16430,7 @@ function renderHistorialCargasSeur(cargas) {
       <summary>\${formatSeurCargaTitulo(c)} — \${filas.length} pedidos — cerrada el \${new Date(c.fechaCierre).toLocaleDateString("es-ES")}</summary>
       <div class="toolbar" style="padding:0 1rem 0.5rem">
         <button type="button" class="secondary descargar-seur-historial-btn" data-id="\${c.id}">Descargar fichero SEUR</button>
+        <button type="button" class="secondary fotos-seur-btn" data-id="\${c.id}" data-titulo="\${escapeAttr(formatSeurCargaTitulo(c))}">📸 Fotos</button>
       </div>
       <div class="table-wrap">
         <table>
@@ -18551,6 +18555,7 @@ function connectWS() {
 
 initUser();
 </script>
+<script src="/fotos-seur/cliente.js"></script>
 </body>
 </html>`;
 }
@@ -20016,8 +20021,39 @@ function buildSeurCsv(rows) {
 // dejar que Cloudflare cachee las respuestas en el borde causó una vez que
 // una ruta nueva siguiera devolviendo un 404 viejo en producción. Todas las
 // respuestas se marcan no-store para evitarlo.
+// Envíos de una carga de SEUR para asignar las fotos (Jennifer, 2026-12-04):
+// abierta → las líneas del fichero; cerrada → la foto guardada al cerrarla.
+const cacheCandidatosSeur = new Map();
+async function candidatosCargaSeur(env, cargaId) {
+  const c = cacheCandidatosSeur.get(cargaId);
+  if (c && Date.now() - c.t < 60000) return c.lista;
+  const stub = env.ORDERS_STORE.get(env.ORDERS_STORE.idFromName("shopify"));
+  const cargas = await stub.fetch("https://do/cargas").then((r) => r.json());
+  const carga = cargas.find((x) => x.id === cargaId && x.tipo === "seur");
+  let lista = [];
+  if (carga && carga.estado === "cerrada" && (carga.envios || []).length) {
+    lista = carga.envios.map((e) => ({ ref: e.ref, nombre: e.nombre || "", orderId: e.orderId }));
+  } else if (carga) {
+    const ex = await buildSeurExport(env, cargaId, { incluirServidos: true });
+    if (!ex.error) lista = ex.rows.map((f, i) => ({ ref: f[0], nombre: f[1] || "", orderId: (ex.rowOrderIds || [])[i] }));
+  }
+  const vistos = new Set();
+  lista = lista.filter((e) => e.ref && !vistos.has(e.ref) && vistos.add(e.ref));
+  cacheCandidatosSeur.set(cargaId, { t: Date.now(), lista });
+  return lista;
+}
+
 async function handleFetch(request, env) {
     const url = new URL(request.url);
+
+    // Fotos de las cargas de SEUR (Jennifer, 2026-12-04) — ver fotos-seur.js.
+    if (url.pathname.startsWith("/fotos-seur") || url.pathname.startsWith("/api/seur-fotos")) {
+      const r = await rutasFotosSeur(request, env, url, {
+        candidatosCarga: (id) => candidatosCargaSeur(env, id),
+        cargasSeur: async () => (await env.ORDERS_STORE.get(env.ORDERS_STORE.idFromName("shopify")).fetch("https://do/cargas").then((x) => x.json())).filter((c) => c.tipo === "seur"),
+      });
+      if (r) return r;
+    }
 
     // Ventas: presupuestos y WhatsApp en una pestaña aparte (Jennifer, 2026-11-12).
     if (url.pathname === "/ventas") {
@@ -22704,6 +22740,8 @@ export default {
     ctx.waitUntil(enviarSolicitudMaterialSeur(env).catch(() => null));
     // Pedidos nuevos con el precio muy por debajo de tarifa (Jennifer, 2026-10-21).
     ctx.waitUntil(revisarPreciosPedidos(env).catch(() => null));
+    // Fotos de cargas SEUR de más de 6 meses: se borran (Jennifer, 2026-12-04).
+    ctx.waitUntil(limpiarFotosSeur(env, event).catch(() => null));
   },
 };
 
