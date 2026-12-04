@@ -712,7 +712,9 @@ export class OrdersStore {
     // Furniture. Agencia "RECOGE CLIENTE" (se guarda la de antes para poder
     // deshacerlo) y fuera de cualquier carga ABIERTA.
     if (url.pathname === "/orders/recoge-cliente" && request.method === "POST") {
-      const { id, activo, usuario } = await request.json();
+      // medio "propio" (Jennifer, 2026-12-04, BEZEN12459): lo llevamos
+      // nosotros; mismo circuito que "recoge el cliente" (sin cargas).
+      const { id, activo, usuario, medio } = await request.json();
       const orders = (await this.state.storage.get("orders")) || {};
       const order = orders[id];
       if (!order) return Response.json({ ok: false, error: "Pedido no encontrado." }, { status: 404 });
@@ -722,7 +724,8 @@ export class OrdersStore {
           order.agenciaAntesDeRecogida = order.agencia || null;
           order.recogeCliente = { fecha: new Date().toISOString(), usuario: usuario || null };
         }
-        order.agencia = "RECOGE CLIENTE";
+        order.recogeCliente.medio = medio === "propio" ? "propio" : null;
+        order.agencia = medio === "propio" ? "NUESTROS MEDIOS" : "RECOGE CLIENTE";
         const carga = order.cargaId && cargas.find((c) => c.id === order.cargaId);
         if (carga && carga.estado === "abierta") order.cargaId = null;
       } else {

@@ -10936,10 +10936,16 @@ function renderPendientes() {
     // llegar se marca recibido y, cuando se lo lleva, "Entregado al cliente".
     const pedidoFila = allOrders.find(o => String(o.id) === String(b.orderId));
     const recoge = !!(pedidoFila && pedidoFila.recogeCliente) && !b.paraStock;
+    const medioPropio = recoge && pedidoFila.recogeCliente.medio === "propio";
     const recogeCell = !recoge ? "" : (pedidoFila.entregadoCliente
-      ? '<span class="pedido-generado-tag">✅ Entregado al cliente ' + new Date(pedidoFila.entregadoCliente.fecha).toLocaleDateString("es-ES") + "</span>"
+      ? '<span class="pedido-generado-tag">✅ ' + (medioPropio ? "Entregado por nuestros medios " : "Entregado al cliente ") + new Date(pedidoFila.entregadoCliente.fecha).toLocaleDateString("es-ES") + "</span>"
       : \`<button type="button" class="resolver-btn" data-id="\${b.id}">\${b.recibidoFabrica ? "✓ Recibido" + (b.fechaRecibido ? " — " + new Date(b.fechaRecibido).toLocaleDateString("es-ES") : "") : "Marcar recibido"}</button>\`
-        + (b.recibidoFabrica ? ' <button type="button" class="entregado-cliente-btn" data-entregado-cliente="' + escapeAttr(String(b.orderId)) + '" title="El cliente ya se lo ha llevado: el pedido queda servido">✅ Entregado al cliente</button>' : ""));
+        + (b.recibidoFabrica ? ' <button type="button" class="entregado-cliente-btn" data-entregado-cliente="' + escapeAttr(String(b.orderId)) + '" title="Ya está entregado: el pedido queda servido">' + (medioPropio ? "✅ Entregado por nuestros medios" : "✅ Entregado al cliente") + '</button>' : ""));
+    // "Recibido · lo llevamos nosotros" (Jennifer, 2026-12-04, BEZEN12459):
+    // botón aparte; recibido + fuera de cargas + servido por nuestros medios.
+    const recibidoPropioBtn = pedidoFila && !b.paraStock && !b.reposicion && !b.gestoComercial && !b.cargaId
+      ? ' <button type="button" class="secondary recibido-propio-btn" data-id="' + escapeAttr(b.id) + '" title="Ha llegado y lo llevamos por nuestros medios: no entra en ninguna carga y el pedido queda servido">🚐 Recibido · lo llevamos nosotros</button>'
+      : "";
     const resolverCell = esRetenidoRecibidoSeur(b)
       ? '<span class="pedido-generado-tag">✓ Recibido' + (b.fechaRecibido ? " " + new Date(b.fechaRecibido).toLocaleDateString("es-ES") : "") + '</span>'
         + ' <span class="badge" style="background:#ede9fe;color:#5b21b6">⏸ RETENIDO SIN FECHA — esperando al cliente</span>'
@@ -10954,15 +10960,16 @@ function renderPendientes() {
       : esCancelado
       ?\`<span class="cancelado-tag">✕ CANCELADO\${b.fechaCancelado ? " " + new Date(b.fechaCancelado).toLocaleDateString("es-ES") : ""}</span>\`
       : esColchonSeur
-      ? \`<button type="button" class="recibido-seur-btn" data-id="\${b.id}" title="Recibido: entra solo en la carga de SEUR (antes de las 15:00, la de hoy; después, la de mañana)">Marcar recibido</button> <button type="button" class="secondary resolver-seur-btn" data-id="\${b.id}" title="Recibido y programado para el día que pida el cliente">📅 Otro día</button> <button type="button" class="secondary programar-seur-btn" data-id="\${b.id}" title="Todavía no ha llegado: cuando lo marques recibido irá a la carga de SEUR de este día">⏳ Programar fecha</button>\${fechaProgramadaSeurTag(b)}\${sustituirBtnHtml}\`
-      : \`<button type="button" class="resolver-btn" data-id="\${b.id}">\${b.recibidoFabrica ? "✓ Recibido" + (b.fechaRecibido ? " — " + new Date(b.fechaRecibido).toLocaleDateString("es-ES") : "") : "Marcar recibido"}</button>\${reservaAlmacenHtml(b)}\${sustituirBtnHtml}\`;
+      ? \`<button type="button" class="recibido-seur-btn" data-id="\${b.id}" title="Recibido: entra solo en la carga de SEUR (antes de las 15:00, la de hoy; después, la de mañana)">Marcar recibido</button> <button type="button" class="secondary resolver-seur-btn" data-id="\${b.id}" title="Recibido y programado para el día que pida el cliente">📅 Otro día</button> <button type="button" class="secondary programar-seur-btn" data-id="\${b.id}" title="Todavía no ha llegado: cuando lo marques recibido irá a la carga de SEUR de este día">⏳ Programar fecha</button>\${fechaProgramadaSeurTag(b)}\${recibidoPropioBtn}\${sustituirBtnHtml}\`
+      : \`<button type="button" class="resolver-btn" data-id="\${b.id}">\${b.recibidoFabrica ? "✓ Recibido" + (b.fechaRecibido ? " — " + new Date(b.fechaRecibido).toLocaleDateString("es-ES") : "") : "Marcar recibido"}</button>\${recibidoPropioBtn}\${reservaAlmacenHtml(b)}\${sustituirBtnHtml}\`;
     const cancelarBtnHtml = esCancelado ? "" : \`<div><button type="button" class="cancelar-pendiente-btn" data-cancelar-pendiente="\${escapeAttr(b.id)}" title="El cliente ha cancelado esta unidad: se quita del proveedor y queda cancelada en el pedido">✕ Cancelar</button> <button type="button" class="secondary revisar-pendiente-btn" data-revisar-pendiente="\${escapeAttr(b.id)}" title="Hay algo que ver antes de pedirlo: pasa al recuadro de revisión y no se puede pedir hasta marcarlo revisado">🔍 Revisar</button> \${b.cuarentena ? '<button type="button" class="secondary" data-cuarentena-pendiente="' + escapeAttr(b.id) + '" data-activo="0" title="El cliente sigue adelante: sale de cuarentena">▶ Sigue adelante</button>' : '<button type="button" class="secondary" data-cuarentena-pendiente="' + escapeAttr(b.id) + '" data-activo="1" title="El cliente avisa de que quizá cancela: se queda en la lista marcado y no se puede pedir a fábrica">⏸ Cuarentena</button>'}\${b.paraStock || !pedidoFila ? "" : (recoge
-        ? ' <button type="button" class="secondary recoge-cliente-btn" data-recoge-cliente="' + escapeAttr(String(b.orderId)) + '" data-activo="0" title="El cliente ya no viene: vuelve a su agencia de antes">↩ Ya no lo recoge</button>'
-        : ' <button type="button" class="secondary recoge-cliente-btn" data-recoge-cliente="' + escapeAttr(String(b.orderId)) + '" data-activo="1" title="El cliente viene a recogerlo al almacén: no va en ninguna carga de SEUR ni de Furniture">🏬 Recoge el cliente</button>')}</div>\`;
+        ? ' <button type="button" class="secondary recoge-cliente-btn" data-recoge-cliente="' + escapeAttr(String(b.orderId)) + '" data-activo="0" title="Vuelve a su agencia de antes">↩ ' + (pedidoFila.recogeCliente.medio === "propio" ? "Ya no lo llevamos nosotros" : "Ya no lo recoge") + '</button>'
+        : ' <button type="button" class="secondary recoge-cliente-btn" data-recoge-cliente="' + escapeAttr(String(b.orderId)) + '" data-activo="1" title="El cliente viene a recogerlo al almacén: no va en ninguna carga de SEUR ni de Furniture">🏬 Recoge el cliente</button>'
+)}</div>\`;
     return \`
     <tr class="\${[b.pedidoGenerado ? "fila-pedido-generado" : "", enCuarentena ? "fila-cuarentena" : "", pedidoCancelado || esCancelado ? "fila-cancelada" : "", esCancelado ? "fila-pendiente-cancelada" : "", grupoClass].filter(Boolean).join(" ")}">
       \${esCancelado ? "<td></td>" : checkCell}
-      <td>\${refLabel(b)}\${b.refSuffix || ""}\${b.reposicion ? (b.cambio ? '<span class="reposicion-tag" title="Antes: ' + escapeAttr(b.cambio.de || "") + '">REPOSICIÓN POR CAMBIO</span>' : '<span class="reposicion-tag">REPOSICIÓN</span>') : ""}\${b.agenciaReposicion === "NACEX" ? '<span class="nacex-tag">📦 SALE POR NACEX</span>' : ""}\${b.gestoComercial ? '<span class="gesto-comercial-tag">GESTO COMERCIAL' + (b.gcFurniture ? ' · VA CON FURNITURE' : '') + '</span>' : ""}\${(b.piezasStockTexto || []).length ? '<span class="gesto-comercial-tag" style="background:#fef3c7;color:#92400e">' + escapeAttr(senalPiezasStock(b)) + '</span>' : (b.stockTapiceriaId ? '<span class="gesto-comercial-tag" style="background:#dcfce7;color:#166534">📦 DEL STOCK DE TAPICERÍA</span>' : "")}\${valdemoroTag(allOrders.find(o => String(o.id) === String(b.orderId)))}\${preferenteTag(b)}\${pedidoStockTag(b)}\${recoge ? '<span class="recoge-cliente-tag">🏬 RECOGE EL CLIENTE</span>' : ""}\${enCuarentena ? '<br><span class="cuarentena-tag" title="' + escapeAttr(b.cuarentena.motivo || "") + '">⏸ CUARENTENA' + (b.cuarentena.desde ? " " + new Date(b.cuarentena.desde).toLocaleDateString("es-ES") : "") + '</span><br><small>' + escapeAttr(b.cuarentena.motivo || "") + (b.cuarentena.usuario ? " (" + escapeAttr(b.cuarentena.usuario) + ")" : "") + '</small>' : ""}</td>
+      <td>\${refLabel(b)}\${b.refSuffix || ""}\${b.reposicion ? (b.cambio ? '<span class="reposicion-tag" title="Antes: ' + escapeAttr(b.cambio.de || "") + '">REPOSICIÓN POR CAMBIO</span>' : '<span class="reposicion-tag">REPOSICIÓN</span>') : ""}\${b.agenciaReposicion === "NACEX" ? '<span class="nacex-tag">📦 SALE POR NACEX</span>' : ""}\${b.gestoComercial ? '<span class="gesto-comercial-tag">GESTO COMERCIAL' + (b.gcFurniture ? ' · VA CON FURNITURE' : '') + '</span>' : ""}\${(b.piezasStockTexto || []).length ? '<span class="gesto-comercial-tag" style="background:#fef3c7;color:#92400e">' + escapeAttr(senalPiezasStock(b)) + '</span>' : (b.stockTapiceriaId ? '<span class="gesto-comercial-tag" style="background:#dcfce7;color:#166534">📦 DEL STOCK DE TAPICERÍA</span>' : "")}\${valdemoroTag(allOrders.find(o => String(o.id) === String(b.orderId)))}\${preferenteTag(b)}\${pedidoStockTag(b)}\${recoge ? '<span class="recoge-cliente-tag">' + (medioPropio ? "🚐 LO LLEVAMOS NOSOTROS" : "🏬 RECOGE EL CLIENTE") + '</span>' : ""}\${enCuarentena ? '<br><span class="cuarentena-tag" title="' + escapeAttr(b.cuarentena.motivo || "") + '">⏸ CUARENTENA' + (b.cuarentena.desde ? " " + new Date(b.cuarentena.desde).toLocaleDateString("es-ES") : "") + '</span><br><small>' + escapeAttr(b.cuarentena.motivo || "") + (b.cuarentena.usuario ? " (" + escapeAttr(b.cuarentena.usuario) + ")" : "") + '</small>' : ""}</td>
       <td>\${escapeAttr(b.platform || "Shopify")}</td>
       <td>\${b.stockModel}\${pedidoTag}\${esCancelado ? "" : abiertoTagHtml(b)}\${esCancelado ? "" : formatoHtml}\${cancelarBtnHtml}</td>
       <td>\${b.color || "—"}</td>
@@ -11028,6 +11035,25 @@ function renderPendientes() {
       if (btn.disabled) return;
       btn.disabled = true;
       try { await resolverPendiente(btn.dataset.id); } finally { btn.disabled = false; }
+    });
+  });
+  tbody.querySelectorAll(".recibido-propio-btn").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const b = backorders.find(x => x.id === btn.dataset.id);
+      if (!b) return;
+      const ref = refLabel(b) + (b.refSuffix || "");
+      const otros = backorders.filter(x => String(x.orderId) === String(b.orderId) && x.id !== b.id && !x.reposicion && !x.gestoComercial && !["servido", "cancelado"].includes(x.estado) && !x.recibidoFabrica);
+      if (otros.length) { alert(ref + " tiene otros artículos sin recibir (" + otros.map(x => x.stockModel).join(", ") + "). Márcalos primero; este botón da por servido el pedido entero."); return; }
+      if (!confirm("¿" + ref + " ha llegado y lo llevamos por nuestros medios?\\n\\nQueda recibido, no entra en ninguna carga de SEUR ni de Furniture y el pedido queda SERVIDO (entregado por nuestros medios).")) return;
+      btn.disabled = true;
+      const post = (url, body) => fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const r1 = await post("/api/pedidos/recoge-cliente", { id: b.orderId, activo: true, medio: "propio", usuario: currentUser });
+      const r2 = r1.ok && await post("/api/inventario/pendientes/" + encodeURIComponent(b.id) + "/resolver", { recibido: true });
+      const r3 = r2 && r2.ok && await post("/api/pedidos/entregado-cliente", { id: b.orderId, usuario: currentUser });
+      if (!(r3 && r3.ok)) alert("No se ha podido completar (" + (!r1.ok ? "sacar de cargas" : !(r2 && r2.ok) ? "marcar recibido" : "marcar servido") + "). Revisa el pedido.");
+      else mostrarAvisoBreve(ref + ": recibido y entregado por nuestros medios.");
+      await loadOrders();
+      await loadPendientes();
     });
   });
   tbody.querySelectorAll(".recibir-stock-btn").forEach(btn => {
@@ -11972,10 +11998,11 @@ document.addEventListener("click", async (e) => {
   let res;
   if (btnRecoge) {
     const activo = btnRecoge.dataset.activo === "1";
+    const medio = btnRecoge.dataset.medio || null;
     if (!confirm(activo
-      ? "¿El cliente viene a recoger " + ref + "?\\n\\nSe saca de cualquier carga abierta de SEUR o Furniture y ya no entrará en ninguna."
-      : "¿" + ref + " ya NO lo recoge el cliente?\\n\\nVuelve a su agencia de antes.")) return;
-    res = await fetch("/api/pedidos/recoge-cliente", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: orderId, activo, usuario: currentUser }) });
+      ? (medio === "propio" ? "¿" + ref + " lo llevamos por nuestros medios?" : "¿El cliente viene a recoger " + ref + "?") + "\\n\\nSe saca de cualquier carga abierta de SEUR o Furniture y ya no entrará en ninguna."
+      : "¿" + ref + " vuelve a su agencia de antes?\\n\\nPodrá entrar otra vez en las cargas.")) return;
+    res = await fetch("/api/pedidos/recoge-cliente", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: orderId, activo, medio, usuario: currentUser }) });
   } else {
     if (!confirm("¿El cliente ya se ha llevado " + ref + "?\\n\\nEl pedido queda como servido.")) return;
     res = await fetch("/api/pedidos/entregado-cliente", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: orderId, usuario: currentUser }) });
