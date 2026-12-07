@@ -18340,10 +18340,19 @@ function revisarAvisosMontana() {
     avisoMontanaAbierto = false;
   };
 }
+// Aviso grande por nota (Jennifer, 2026-12-07, pedido 77289021-A: "avisar a
+// la mujer con 2 días de antelación... un aviso grande para que no se nos
+// pase"): si la nota del pedido empieza por ⚠ (o "AVISO"), se muestra en
+// rojo y grande junto a la dirección en todas las tablas donde sale el pedido.
+function avisoNotaTag(o) {
+  const n = String((o && o.notas) || "").trim();
+  if (!/^(⚠|aviso)/i.test(n)) return "";
+  return '<div style="margin:4px 0;padding:6px 8px;border:2px solid #dc2626;border-radius:6px;background:#fee2e2;color:#991b1b;font-weight:700;font-size:13px;white-space:pre-wrap;max-width:340px">' + escapeAttr(n) + "</div>";
+}
 function direccionButton(o) {
   if (!o || o.id == null) return "";
   const m = o.direccionManual;
-  return montanaTag(o) + ' <button type="button" class="dir-edit-btn" data-dir-editar="' + escapeAttr(o.id) + '" title="Cambiar dirección de entrega">✏️</button>' +
+  return avisoNotaTag(o) + montanaTag(o) +' <button type="button" class="dir-edit-btn" data-dir-editar="' + escapeAttr(o.id) + '" title="Cambiar dirección de entrega">✏️</button>' +
     (m ? '<br><span class="caso-tag" style="background:#dbeafe;color:#1e40af;margin-left:0" title="Cambiada por ' + escapeAttr(m.usuario || "") + " el " + escapeAttr(fechaHoraCaso(m.fecha)) + (m.motivo ? " — " + escapeAttr(m.motivo) : "") + '">📍 Dirección cambiada</span>' : "");
 }
 function textoDireccion(d) {
