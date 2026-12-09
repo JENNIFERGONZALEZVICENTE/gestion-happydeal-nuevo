@@ -22906,6 +22906,9 @@ async function controlAcceso(request, env) {
   if (!env.APP_CLAVE) return null;
   const url = new URL(request.url);
   if (RUTAS_PUBLICAS.some((r) => r.test(url.pathname))) return null;
+  // Llave aparte para Claude (Jennifer, 2026-12-09: "vamos a hacerlo así"):
+  // cabecera x-llave = secret CLAUDE_LLAVE. Se corta borrando el secret.
+  if (env.CLAUDE_LLAVE && env.CLAUDE_LLAVE.length >= 32 && iguales(request.headers.get("x-llave") || "", env.CLAUDE_LLAVE)) return null;
   const firma = await firmaAcceso(env.APP_CLAVE);
   if (url.pathname === "/entrar" && request.method === "POST") {
     const f = await request.formData().catch(() => null);
