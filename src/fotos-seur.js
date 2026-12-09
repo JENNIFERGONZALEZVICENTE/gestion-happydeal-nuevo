@@ -470,7 +470,7 @@ const CLIENTE_PC = String.raw`
       + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">📸 Fotos · ' + esc(titulo || "") + '</h2><div>'
       + '<a href="/fotos-seur" target="_blank" class="secondary" style="margin-right:8px">Abrir la página del móvil</a><button type="button" id="fs-cerrar">Cerrar</button></div></div>'
       + '<p style="margin:8px 0 14px;font-size:14px"><b>' + conFoto + " de " + d.envios.length + "</b> envíos con foto · Manifiesto " + (man.length ? "✅" : '<b style="color:#b91c1c">❌ falta</b>') + (sinId.length ? ' · <b style="color:#b45309">' + sinId.length + " sin identificar</b>" : "") + "</p>";
-    h += '<h3 style="margin:12px 0 6px">📄 Manifiesto</h3>' + (man.length ? '<div style="display:flex;gap:8px;flex-wrap:wrap">' + man.map(function (f) { return '<div>' + img(f) + '<br><button type="button" class="secondary fs-quitar" data-key="' + esc(f.key) + '" style="font-size:11px;padding:1px 6px">No es el manifiesto</button></div>'; }).join("") + "</div>" : '<p style="color:#b91c1c;margin:0">Falta la foto del manifiesto firmado por el transportista.</p>');
+    h += '<h3 style="margin:12px 0 6px">📄 Manifiesto</h3>' + (man.length ? '<div style="display:flex;gap:8px;flex-wrap:wrap">' + man.map(function (f) { return '<div>' + img(f) + '<br><button type="button" class="secondary fs-quitar" data-key="' + esc(f.key) + '" style="font-size:11px;padding:1px 6px">No es el manifiesto</button></div>'; }).join("") + "</div>" : d.envios.length ? '<p style="color:#b91c1c;margin:0">Falta la foto del manifiesto firmado por el transportista.</p>' : '<p style="color:var(--muted);margin:0">Carga sin envíos: no hace falta manifiesto.</p>');
     if (sinId.length) {
       h += '<h3 style="margin:16px 0 6px;color:#b45309">❓ Sin identificar</h3><div style="display:flex;gap:12px;flex-wrap:wrap">' + sinId.map(function (f) {
         return '<div style="width:200px;font-size:12px">' + img(f) + '<div style="color:#64748b">' + esc(f.leido ? "Leído: " + f.leido : (f.motivo || "")) + '</div><select class="fs-asig" data-key="' + esc(f.key) + '" style="width:100%;font-size:12px">' + opciones + '</select>'
@@ -505,6 +505,8 @@ const CLIENTE_PC = String.raw`
   window.avisoFotosAlCerrarSeur = async function (cargaId) {
     try {
       var d = await datos(cargaId);
+      // Carga sin envíos (Jennifer, 2026-12-09): no hay manifiesto que subir.
+      if (!d.envios.length && !d.fotos.some(function (f) { return f.tipo === "sin-identificar"; })) return true;
       var con = {}; var man = false;
       d.fotos.forEach(function (f) { if (f.tipo === "etiqueta") con[f.ref] = true; if (f.tipo === "manifiesto") man = true; });
       var sin = d.envios.filter(function (e) { return !con[e.ref]; });
