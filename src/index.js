@@ -17734,7 +17734,22 @@ async function buscarPedidoGeneral(q) {
   overlay.classList.add("open");
   const d = await cargarDatosBuscador();
   const encontrados = pedidosQueCoinciden(q, d);
-  if (!encontrados.length) { cont.innerHTML = '<p>No he encontrado ningún pedido con «' + escapeAttr(q) + '». Prueba con el nº de pedido, la referencia, el nombre o el teléfono.</p>'; return; }
+  if (!encontrados.length) {
+    // Pedido antiguo de Shopify que no está en la app (Jennifer, 2026-12-09,
+    // BEZEN5807 para hacer una reposición): botón para traerlo de Shopify.
+    const num = (q.toUpperCase().replace(/\\s|#/g, "").match(/^(?:BEZEN)?0*(\\d{3,6})$/) || [])[1];
+    cont.innerHTML = '<p>No he encontrado ningún pedido con «' + escapeAttr(q) + '». Prueba con el nº de pedido, la referencia, el nombre o el teléfono.</p>'
+      + (num ? '<p>Si es un pedido antiguo de Shopify que todavía no está en el programa, tráelo:</p><button type="button" id="buscador-traer-shopify">⬇ Traer BEZEN' + num + ' de Shopify</button><div id="buscador-traer-msg" style="margin-top:6px"></div>' : "");
+    const btn = document.getElementById("buscador-traer-shopify");
+    if (btn) btn.addEventListener("click", async () => {
+      btn.disabled = true; btn.textContent = "Trayendo de Shopify…";
+      const r = await fetch("/api/admin/importar-pedido-suelto", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ numero: Number(num) }) }).then(x => x.json()).catch(() => ({}));
+      if (!r.ok) { btn.disabled = false; btn.textContent = "⬇ Traer BEZEN" + num + " de Shopify"; document.getElementById("buscador-traer-msg").innerHTML = '<span style="color:#b91c1c">' + escapeAttr(r.error || "No se pudo traer.") + "</span>"; return; }
+      try { await loadOrders(); } catch (err) {}
+      buscarPedidoGeneral("BEZEN" + num);
+    });
+    return;
+  }
   if (encontrados.length === 1) { cont.innerHTML = fichaPedidoBuscador(encontrados[0], d); return; }
   encontrados.sort((a, b) => parseFechaGenerica(b.orderDate) - parseFechaGenerica(a.orderDate));
   cont.innerHTML = "<p>" + encontrados.length + " pedidos coinciden:</p>" + encontrados.slice(0, 50).map(o =>
