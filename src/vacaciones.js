@@ -49,7 +49,14 @@ export function saldoVac(t, dias, hoy) {
   return { ant, lim, antUsados, antQuedan: antDisp - antUsados, antCaducados: ant - antDisp, delAnio, total: t.diasElegir + antDisp, quedan: t.diasElegir + antDisp - dias.length, valido: delAnio <= t.diasElegir };
 }
 
-export function textoRecordatorioVac({ nombre, anio, sinPedir, pendientes, enlace, fecha, antQuedan, lim }) {
+// Empresa de cada trabajador (Jennifer, 2026-12-09): Jonathan es de Dianelum S.A.
+export const EMPRESAS = {
+  ghd: { nombre: "Global Happy Deal S.L.", firma: "Global Happy Deal" },
+  dianelum: { nombre: "Dianelum S.A.", firma: "Dianelum S.A." },
+};
+export const empresaDe = (t) => EMPRESAS[t && t.empresa] || EMPRESAS.ghd;
+
+export function textoRecordatorioVac({ nombre, anio, sinPedir, pendientes, enlace, fecha, antQuedan, lim, firma }) {
   const final = fecha >= anio + "-12-01";
   const avisoAnt = antQuedan > 0 && lim;
   const asunto = final
@@ -63,7 +70,7 @@ export function textoRecordatorioVac({ nombre, anio, sinPedir, pendientes, enlac
     + (avisoAnt ? "De ellos, " + antQuedan + (antQuedan === 1 ? " es un día pendiente" : " son días pendientes") + " de " + (anio - 1) + ": tienes que cogerlos como muy tarde el " + fechaCorta(lim) + ". Los que no se cojan antes de esa fecha se pierden.\n\n" : "")
     + "Las vacaciones hay que disfrutarlas dentro del año: los días de " + anio + " que no se cojan antes del 31 de diciembre de " + anio + " se pierden y no se pueden pagar.\n\n"
     + "Pídelos desde tu enlace personal:\n" + enlace + "\n\n"
-    + "Un saludo,\nGlobal Happy Deal";
+    + "Un saludo,\n" + (firma || EMPRESAS.ghd.firma);
   return { asunto, texto };
 }
 
@@ -106,14 +113,14 @@ export function fechaCorta(s) {
 // (art. 45 del convenio). No gasta vacaciones; el justificante lo sube el
 // trabajador desde su enlace y, si falta, se le recuerda por email esa tarde
 // (desde las 17:00) y a la mañana siguiente (desde las 9:00).
-export function textoJustificanteVac({ nombre, s, enlace, cual }) {
+export function textoJustificanteVac({ nombre, s, enlace, cual, firma }) {
   const cuando = fechaCorta(s.desde) + " (" + s.horaDesde + "–" + s.horaHasta + ")";
   return {
     asunto: (cual === "dia-siguiente" ? "⚠ " : "") + "Sube el justificante del médico del " + fechaCorta(s.desde),
     texto: "Hola, " + nombre + ":\n\n"
       + "Tienes pendiente entregar el justificante del médico del " + cuando + (s.paraQuien === "hijo" ? ", de tu hijo/a" : "") + ".\n\n"
       + (cual === "dia-siguiente" ? "Hoy es el último día para entregarlo. " : "") + "Haz una foto al volante o justificante y súbelo desde tu enlace:\n" + enlace + "\n\n"
-      + "Un saludo,\nGlobal Happy Deal",
+      + "Un saludo,\n" + (firma || EMPRESAS.ghd.firma),
   };
 }
 
@@ -210,7 +217,7 @@ async function cargar() {
   datos = r; pintar();
 }
 function pintar() {
-  document.getElementById("hola").textContent = "Hola, " + datos.nombre + ". Pide aquí tus vacaciones, permisos y cualquier otra solicitud; Jennifer te la aprueba.";
+  document.getElementById("hola").textContent = (datos.empresa ? datos.empresa + " · " : "") + "Hola, " + datos.nombre + ". Pide aquí tus vacaciones, permisos y cualquier otra solicitud; Jennifer te la aprueba.";
   const sv = saldo(datos.diasVac || []);
   document.getElementById("s-total").textContent = sv.total;
   document.getElementById("s-usados").textContent = datos.usados;

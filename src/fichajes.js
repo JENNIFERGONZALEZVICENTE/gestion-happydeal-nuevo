@@ -133,7 +133,7 @@ const esc = (t) => String(t == null ? "" : t).replace(/[&<>"]/g, (c) => ({ "&": 
 const horaDe = (regs, tipo, n) => { const l = regs.filter((r) => r.tipo === tipo); const r = l[n || 0]; return r ? r.hora.slice(0, 5) + (r.origen === "correccion" ? "*" : "") : ""; };
 
 // Informe mensual imprimible (Guardar como PDF) para que lo firme el trabajador.
-export function paginaInformeFichajes({ nombre, mes, resumen, horario }) {
+export function paginaInformeFichajes({ nombre, mes, resumen, horario, empresa }) {
   const [y, m] = mes.split("-").map(Number);
   const filas = resumen.filas.map((f) => {
     const w = new Date(f.fecha + "T12:00:00Z").getUTCDay();
@@ -146,16 +146,16 @@ export function paginaInformeFichajes({ nombre, mes, resumen, horario }) {
     + '@media print{.np{display:none}}</style></head><body>'
     + '<div class="np" style="margin-bottom:10px"><button onclick="print()" style="padding:8px 14px;font-size:14px">🖨 Imprimir / Guardar como PDF</button></div>'
     + '<h1>Registro diario de jornada — ' + MESES[m - 1] + " " + y + '</h1>'
-    + '<div class="sub"><b>Empresa:</b> Global Happy Deal S.L. · Av. de las Arboledas 25, 28342 Valdemoro (Madrid)<br><b>Trabajador/a:</b> ' + esc(nombre) + ' · <b>Jornada:</b> ' + esc(textoHorario(horario || HORARIO_GENERAL)) + '</div>'
+    + '<div class="sub"><b>Empresa:</b> ' + esc(empresa || "Global Happy Deal S.L.") + ' · Av. de las Arboledas 25, 28342 Valdemoro (Madrid)<br><b>Trabajador/a:</b> ' + esc(nombre) + ' · <b>Jornada:</b> ' + esc(textoHorario(horario || HORARIO_GENERAL)) + '</div>'
     + '<table><tr><th>Día</th><th>Entrada</th><th>Salida comer</th><th>Vuelta comer</th><th>Salida</th><th>Horas</th><th>Observaciones</th></tr>' + filas + '</table>'
     + '<div class="tot"><b>Total horas trabajadas:</b> ' + hhmm(resumen.minutos) + ' · <b>Jornada prevista:</b> ' + hhmm(resumen.teoricos) + '</div>'
     + '<div class="ley">* Hora corregida a petición del trabajador y aprobada por la empresa. Registro conforme al art. 34.9 del Estatuto de los Trabajadores; se conserva durante cuatro años.</div>'
-    + '<div class="firmas"><div>Firma del trabajador/a</div><div>Firma de la empresa</div></div></body></html>';
+    + '<div class="firmas"><div>Firma del trabajador/a</div><div>Firma de la empresa (' + esc(empresa || "Global Happy Deal S.L.") + ')</div></div></body></html>';
 }
 
 // Exportación de todos los registros (por si lo pide Inspección).
-export function csvFichajes(registros, nombres, equipos) {
+export function csvFichajes(registros, nombres, equipos, empresas) {
   const q = (t) => '"' + String(t == null ? "" : t).replace(/"/g, '""') + '"';
   const eq = {}; (equipos || []).forEach((e) => { eq[e.id] = e.nombre; });
-  return "﻿" + ["Fecha;Hora;Trabajador;Fichaje;Origen;Ordenador;Anulado"].concat(ordenar(registros).map((r) => [r.fecha, r.hora, nombres[r.trabajadorId] || "?", TIPOS_FICHAJE[r.tipo] || r.tipo, r.origen === "correccion" ? "Corrección aprobada" : "Fichaje", eq[r.equipoId] || "", r.anulado ? "Sí " + (r.anulado.cuando || "").slice(0, 10) : ""].map(q).join(";"))).join("\r\n");
+  return "﻿" + ["Fecha;Hora;Empresa;Trabajador;Fichaje;Origen;Ordenador;Anulado"].concat(ordenar(registros).map((r) => [r.fecha, r.hora, (empresas || {})[r.trabajadorId] || "", nombres[r.trabajadorId] || "?", TIPOS_FICHAJE[r.tipo] || r.tipo, r.origen === "correccion" ? "Corrección aprobada" : "Fichaje", eq[r.equipoId] || "", r.anulado ? "Sí " + (r.anulado.cuando || "").slice(0, 10) : ""].map(q).join(";"))).join("\r\n");
 }

@@ -1,5 +1,5 @@
 import { montanaPendiente } from "./cp-montana.js";
-import { CALENDARIOS, ANIO_VAC, TRABAJADORES_INICIALES, diasLaborables, avisosConvenio, fechaCorta, saldoVac } from "./vacaciones.js";
+import { CALENDARIOS, ANIO_VAC, TRABAJADORES_INICIALES, diasLaborables, avisosConvenio, fechaCorta, saldoVac, EMPRESAS, empresaDe } from "./vacaciones.js";
 import { TIPOS_FICHAJE, ahoraMadrid, validos, siguientesFichajes, minutosDia, minutosTeoricos, horarioDe, horasAvisoFichaje, resumenMes, paginaInformeFichajes, csvFichajes } from "./fichajes.js";
 // Token del enlace personal de vacaciones: 24 caracteres hex.
 const tokenVac = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -2013,7 +2013,7 @@ export class OrdersStore {
       const usadosDe = (v, tid) => diasDe(v, tid).length;
       const hoyVac = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Madrid" });
       const quedanDe = (v, t) => saldoVac(t, diasDe(v, t.id), hoyVac()).quedan;
-      const vistaTrabajador = (v, t) => ({ ok: true, nombre: t.nombre, diasElegir: t.diasElegir, diasAnterior: t.diasAnterior || 0, limiteAnterior: t.limiteAnterior || "", diasVac: diasDe(v, t.id), usados: usadosDe(v, t.id), ficha: !!t.ficha, solicitudes: v.solicitudes.filter((s) => s.trabajadorId === t.id && (s.anio === ANIO_VAC || s.tipo === "medico" || s.tipo === "otra" || s.tipo === "fichaje")).map(({ id, tipo, desde, hasta, dias, horaDesde, horaHasta, paraQuien, tipoFichaje, justificante, estado, motivo, creado, nota }) => ({ id, tipo: tipo || "vacaciones", desde, hasta, dias, horaDesde, horaHasta, paraQuien, tipoFichaje, nota: tipo === "otra" || tipo === "fichaje" ? nota : undefined, justificante: justificante ? justificante.nombre : null, estado, motivo: estado === "pendiente" ? "" : motivo || "", creado })) });
+      const vistaTrabajador = (v, t) => ({ ok: true, nombre: t.nombre, empresa: empresaDe(t).nombre, diasElegir: t.diasElegir, diasAnterior: t.diasAnterior || 0, limiteAnterior: t.limiteAnterior || "", diasVac: diasDe(v, t.id), usados: usadosDe(v, t.id), ficha: !!t.ficha, solicitudes: v.solicitudes.filter((s) => s.trabajadorId === t.id && (s.anio === ANIO_VAC || s.tipo === "medico" || s.tipo === "otra" || s.tipo === "fichaje")).map(({ id, tipo, desde, hasta, dias, horaDesde, horaHasta, paraQuien, tipoFichaje, justificante, estado, motivo, creado, nota }) => ({ id, tipo: tipo || "vacaciones", desde, hasta, dias, horaDesde, horaHasta, paraQuien, tipoFichaje, nota: tipo === "otra" || tipo === "fichaje" ? nota : undefined, justificante: justificante ? justificante.nombre : null, estado, motivo: estado === "pendiente" ? "" : motivo || "", creado })) });
       const porToken = (v, token) => v.trabajadores.find((t) => t.activo && t.token === String(token || ""));
       const v = await cargarVac();
       // --- Trabajador (con su token) ---
@@ -2162,6 +2162,7 @@ export class OrdersStore {
         if (d.nuevoEnlace) t.token = tokenVac();
         if (d.activo !== undefined) t.activo = !!d.activo;
         if (d.ficha !== undefined) t.ficha = !!d.ficha;
+        if (d.empresa !== undefined && EMPRESAS[d.empresa]) t.empresa = d.empresa;
         // Horario para fichajes: { lj, v (minutos), comida, entrada, salidaLJ, salidaV }.
         if (d.horario && typeof d.horario === "object") {
           const h = Object.assign({}, horarioDe(t)), rh = /^\d{2}:\d{2}$/;
@@ -2225,7 +2226,7 @@ export class OrdersStore {
           else if (toca("salida-comida") && ultimo === "entrada" && !tipos.includes("salida-comida")) cual = "salida-comida";
           else if (toca("vuelta-comida") && ultimo === "salida-comida") cual = "vuelta-comida";
           else if (toca("salida") && hoy.length && ultimo !== "salida") cual = "salida";
-          if (cual) lista.push({ id: t.id, nombre: t.nombre, token: t.token, cual });
+          if (cual) lista.push({ id: t.id, nombre: t.nombre, token: t.token, cual, firma: empresaDe(t).firma });
         }
         return Response.json({ ok: true, origen: v.origen || null, lista });
       }
@@ -2286,14 +2287,14 @@ export class OrdersStore {
         const fichan = v.trabajadores.filter((t) => t.ficha);
         const equipos = (await equiposVac()).filter((e) => e.activo).map(({ id, nombre, creado, ultimoUso }) => ({ id, nombre, creado, ultimoUso }));
         if (url.searchParams.get("formato") === "csv") {
-          const nombres = {}; v.trabajadores.forEach((t) => { nombres[t.id] = t.nombre; });
-          return new Response(csvFichajes(regs, nombres, await equiposVac()), { headers: { "content-type": "text/csv; charset=utf-8" } });
+          const nombres = {}, empresas = {}; v.trabajadores.forEach((t) => { nombres[t.id] = t.nombre; empresas[t.id] = empresaDe(t).nombre; });
+          return new Response(csvFichajes(regs, nombres, await equiposVac(), empresas), { headers: { "content-type": "text/csv; charset=utf-8" } });
         }
         const solo = url.searchParams.get("trabajador");
         if (solo) {
           const t = v.trabajadores.find((x) => x.id === solo);
           if (!t) return new Response("No encontrado", { status: 404 });
-          return new Response(paginaInformeFichajes({ nombre: t.nombre, mes, horario: horarioDe(t), resumen: resumenMes({ mes, trabajador: t, registros: regs, solicitudes: v.solicitudes, hoy: hoyF }) }), { headers: { "content-type": "text/html; charset=utf-8" } });
+          return new Response(paginaInformeFichajes({ nombre: t.nombre, mes, horario: horarioDe(t), empresa: empresaDe(t).nombre, resumen: resumenMes({ mes, trabajador: t, registros: regs, solicitudes: v.solicitudes, hoy: hoyF }) }), { headers: { "content-type": "text/html; charset=utf-8" } });
         }
         return Response.json({
           ok: true, mes, hoy: hoyF, equipos,

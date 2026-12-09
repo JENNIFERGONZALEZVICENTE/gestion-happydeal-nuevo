@@ -7,7 +7,7 @@ import { enviarEmailAlmacen, llamarScriptSeur, llamarScriptVacaciones,enviarRese
 import { LOGO_PRESUPUESTO_PNG_BASE64 } from "./presupuesto-logo.js";
 import { PLANTILLA_MATERIAL_SEUR_B64, PLANTILLA_MATERIAL_SEUR_NOMBRE } from "./plantilla-material-seur.js";
 import { paginaPresupuesto, paginaNoDisponible, elegirResena, resenasDeHtml } from "./presupuesto-publico.js";
-import { paginaVacaciones, paginaVacNoDisponible, fechaCorta as fechaVac, VAC_AVISO_PARA, FECHAS_RECORDATORIO_VAC, claveVac, textoRecordatorioVac, textoJustificanteVac, restarDias } from "./vacaciones.js";
+import { paginaVacaciones, paginaVacNoDisponible, fechaCorta as fechaVac, VAC_AVISO_PARA, FECHAS_RECORDATORIO_VAC, claveVac, textoRecordatorioVac, textoJustificanteVac, restarDias, empresaDe } from "./vacaciones.js";
 import { TIPOS_FICHAJE, hashEquipo, tokenEquipoDeCookie, cookieEquipo } from "./fichajes.js";
 import { rutasFotosSeur, limpiarFotosSeur } from "./fotos-seur.js";
 import { APP_ICONO_192, APP_ICONO_512 } from "./app-icono.js";
@@ -7469,7 +7469,7 @@ function vacPintar() {
   document.getElementById("vac-trabajadores").innerHTML = '<table class="tabla" style="border-collapse:collapse;width:100%;max-width:980px"><tr style="text-align:left"><th style="padding:6px">Trabajador</th><th style="padding:6px">Días a elegir</th><th style="padding:6px">Del año anterior<div style="font-weight:400;font-size:11px;color:var(--muted)">días · coger antes del</div></th><th style="padding:6px">Pedidos / aprobados</th><th style="padding:6px">Le quedan</th><th style="padding:6px">Enlace</th><th style="padding:6px">Último recordatorio</th><th></th></tr>'
     + d.trabajadores.map(t => {
       const link = location.origin + "/vacaciones/" + t.token;
-      return '<tr style="border-top:1px solid #e5e7eb' + (t.activo ? "" : ";opacity:.5") + '"><td style="padding:6px"><b>' + escapeAttr(t.nombre) + '</b>' + (t.activo ? "" : " (enlace anulado)") + '<div><label style="font-size:12px;color:var(--muted)"><input type="checkbox" data-vac-ficha="' + t.id + '"' + (t.ficha ? " checked" : "") + ' /> ficha</label></div>' + (t.ficha && t.horarioEf ? (function (h) {
+      return '<tr style="border-top:1px solid #e5e7eb' + (t.activo ? "" : ";opacity:.5") + '"><td style="padding:6px"><b>' + escapeAttr(t.nombre) + '</b>' + (t.activo ? "" : " (enlace anulado)") + '<div><select data-vac-empresa="' + t.id + '" style="font-size:11px;padding:1px 2px;margin:2px 0"><option value="ghd"' + (t.empresa !== "dianelum" ? " selected" : "") + '>Global Happy Deal S.L.</option><option value="dianelum"' + (t.empresa === "dianelum" ? " selected" : "") + '>Dianelum S.A.</option></select></div><div><label style="font-size:12px;color:var(--muted)"><input type="checkbox" data-vac-ficha="' + t.id + '"' + (t.ficha ? " checked" : "") + ' /> ficha</label></div>' + (t.ficha && t.horarioEf ? (function (h) {
           const ti = (k) => '<input type="time" value="' + h[k] + '" data-vac-hor="' + t.id + '" data-k="' + k + '" style="width:92px;font-size:11px;padding:2px" />';
           const nu = (k) => '<input type="number" step="0.5" min="0" max="12" value="' + (h[k] / 60) + '" data-vac-hor="' + t.id + '" data-k="' + k + '" style="width:52px;font-size:11px;padding:2px" />';
           return '<div style="font-size:11px;color:var(--muted);line-height:1.9;min-width:260px">Entrada ' + ti("entrada") + ' · salida L–J ' + ti("salidaLJ") + ' V ' + ti("salidaV")
@@ -7559,6 +7559,7 @@ document.getElementById("view-vacaciones").addEventListener("change", async e =>
     await vacPost("trabajador", { id: e.target.dataset.vacHor, horario: hor });
     await fichCargar();
   }
+  if (e.target.dataset.vacEmpresa) await vacPost("trabajador", { id: e.target.dataset.vacEmpresa, empresa: e.target.value });
   if (e.target.dataset.vacFicha) { await vacPost("trabajador", { id: e.target.dataset.vacFicha, ficha: e.target.checked }); await fichCargar(); }
   if (e.target.id === "fich-mes" || e.target.id === "fich-trab") { if (e.target.id === "fich-mes") await fichCargar(); else fichPintar(); }
   if (e.target.dataset.vacAnt) await vacPost("trabajador", { id: e.target.dataset.vacAnt, diasAnterior: Number(e.target.value) });
@@ -22961,7 +22962,7 @@ async function enviarRecordatoriosVacaciones(env, { soloId } = {}) {
     if (!soloId && ya) continue;
     const sinPedir = t.saldo ? t.saldo.quedan : t.diasElegir - t.usados;
     if (sinPedir <= 0) { resultados.push({ nombre: t.nombre, omitido: "no le quedan días sin pedir" }); continue; }
-    const { asunto, texto } = textoRecordatorioVac({ nombre: t.nombre, anio: d.anio, sinPedir, pendientes: t.pendientes, enlace: d.origen + "/vacaciones/" + t.token, fecha: hoy, antQuedan: t.saldo ? t.saldo.antQuedan : 0, lim: t.saldo ? t.saldo.lim : "" });
+    const { asunto, texto } = textoRecordatorioVac({ nombre: t.nombre, anio: d.anio, sinPedir, pendientes: t.pendientes, enlace: d.origen + "/vacaciones/" + t.token, fecha: hoy, antQuedan: t.saldo ? t.saldo.antQuedan : 0, lim: t.saldo ? t.saldo.lim : "", firma: empresaDe(t).firma });
     const r = await llamarScriptVacaciones(env, { para: claveVac(t.nombre), asunto, texto });
     await stub.fetch("https://do/vacaciones/aviso-enviado", { method: "POST", body: JSON.stringify({ trabajadorId: t.id, fecha: hoy, manual: !!soloId, ok: !!r.ok && !r.omitido, error: r.ok ? (r.omitido ? "sin email en el script" : null) : r.error }) });
     resultados.push({ nombre: t.nombre, ok: !!r.ok && !r.omitido, error: r.ok ? (r.omitido ? "No tiene email puesto en el script de Google." : null) : r.error });
@@ -22986,7 +22987,7 @@ async function enviarAvisosJustificante(env) {
     if (!cual || (s.avisosJustificante || []).some((a) => a.cual === cual)) continue;
     const t = d.trabajadores.find((x) => x.id === s.trabajadorId);
     if (!t || !t.activo) continue;
-    const { asunto, texto } = textoJustificanteVac({ nombre: t.nombre, s, enlace: d.origen + "/vacaciones/" + t.token, cual });
+    const { asunto, texto } = textoJustificanteVac({ nombre: t.nombre, s, enlace: d.origen + "/vacaciones/" + t.token, cual, firma: empresaDe(t).firma });
     const r = await llamarScriptVacaciones(env, { para: claveVac(t.nombre), asunto, texto });
     await stub.fetch("https://do/vacaciones/aviso-justificante", { method: "POST", body: JSON.stringify({ id: s.id, cual, ok: !!r.ok && !r.omitido, error: r.ok ? (r.omitido ? "sin email en el script" : null) : r.error }) });
   }
@@ -23013,7 +23014,7 @@ async function enviarAvisosFichaje(env) {
       const que = cual === "entrada" ? "la entrada" : cual === "salida-comida" ? "la salida a comer" : cual === "vuelta-comida" ? "la vuelta de comer" : "la salida";
       const texto = "Hola, " + t.nombre + ":\n\nHoy (" + fechaVac(hoy) + ") has olvidado fichar " + que + ".\n\n"
         + "Recuerda fichar siempre desde tu ordenador de la nave, con tu enlace:\n" + (r.origen ? r.origen + "/vacaciones/" + t.token : "") + "\n\n"
-        + "Si no has podido fichar, díselo a Jennifer.\n\nUn saludo,\nGlobal Happy Deal";
+        + "Si no has podido fichar, díselo a Jennifer.\n\nUn saludo,\n" + (t.firma || "Global Happy Deal");
       const res = await llamarScriptVacaciones(env, { para: claveVac(t.nombre), asunto: "⏱ Has olvidado fichar " + que, texto, conEmpresa: true });
       // Copia al email de la empresa (Jennifer, 2026-12-02).
       try { await llamarScriptVacaciones(env, { para: VAC_AVISO_PARA, asunto: "⏱ " + t.nombre + " ha olvidado fichar " + que, texto: t.nombre + " no ha fichado " + que + " hoy (" + fechaVac(hoy) + ").\n\nSe le ha mandado un aviso a su email personal" + (res.ok ? "" : " (⚠ pero NO se pudo enviar: " + (res.error || "error") + ")") + ".\n\nLos fichajes están en la app: Personal › Vacaciones y permisos › Fichajes." }); } catch (e) {}
