@@ -3286,6 +3286,15 @@ ${ventas ? "<script>window.MODO_VENTAS = true;</script>" : ""}
     <div id="vac-calendario"></div>
     <h3 style="margin:22px 0 8px">Historial de solicitudes</h3>
     <div id="vac-historial"></div>
+    <h3 style="margin:22px 0 8px">📁 Documentación firmada</h3>
+    <div style="color:var(--muted);font-size:13px;margin-bottom:8px">Conformidades del calendario, contratos y cualquier documento firmado por el personal. Escanéalo o hazle una foto y súbelo aquí (PDF o imagen, máximo 10 MB). Solo se ve desde el programa.</div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+      <input type="text" id="doc-titulo" placeholder="Documento (p. ej. Conformidad calendario 2027)" style="min-width:280px" />
+      <select id="doc-empresa"><option value="GLOBAL HAPPY DEAL S.L.">Global Happy Deal S.L.</option><option value="DIANELUM S.A.">Dianelum S.A.</option></select>
+      <input type="text" id="doc-trabajador" placeholder="Trabajador/es (opcional)" style="max-width:220px" />
+      <label class="secondary" id="doc-subir-lab" style="display:inline-block;padding:7px 12px;border:1px solid #cbd5e1;border-radius:8px;cursor:pointer;font-size:13px">📎 Elegir archivo y subir<input type="file" id="doc-archivo" accept="image/*,application/pdf" style="display:none" /></label>
+    </div>
+    <div id="doc-lista"></div>
   </div>
 </div>
 <div id="view-contactos" style="display:none">
@@ -7314,7 +7323,42 @@ async function selectVacaciones() {
   document.getElementById("view-vacaciones").style.display = "block";
   await vacCargar();
   await fichCargar();
+  await docCargar();
 }
+// Documentación firmada del personal (Jennifer, 2026-12-09): archivos en R2 (documentos-personal/).
+async function docCargar() {
+  const caja = document.getElementById("doc-lista");
+  let d = null;
+  try { d = await (await fetch("/api/personal/documentos", { cache: "no-store" })).json(); } catch (e) {}
+  if (!d || !d.ok) { caja.innerHTML = '<div style="color:#b91c1c">No se pudo cargar la documentación.</div>'; return; }
+  if (!d.documentos.length) { caja.innerHTML = '<div style="color:var(--muted)">Todavía no hay documentos subidos.</div>'; return; }
+  caja.innerHTML = '<table style="border-collapse:collapse;width:100%;max-width:980px;font-size:13px"><tr style="text-align:left"><th style="padding:5px">Subido</th><th style="padding:5px">Documento</th><th style="padding:5px">Empresa</th><th style="padding:5px">Trabajador/es</th><th style="padding:5px">Archivo</th><th></th></tr>'
+    + d.documentos.map(x => '<tr style="border-top:1px solid #e5e7eb"><td style="padding:5px">' + vacFc(x.subido.slice(0, 10)) + (x.usuario ? '<div style="font-size:11px;color:var(--muted)">' + escapeAttr(x.usuario) + '</div>' : "") + '</td><td style="padding:5px"><b>' + escapeAttr(x.titulo) + '</b></td><td style="padding:5px">' + escapeAttr(x.empresa) + '</td><td style="padding:5px">' + escapeAttr(x.trabajador || "") + '</td>'
+      + '<td style="padding:5px"><a href="/api/personal/documentos/ver?key=' + encodeURIComponent(x.key) + '" target="_blank" rel="noopener">📄 Ver</a> <span style="font-size:11px;color:var(--muted)">' + escapeAttr(x.nombre) + '</span></td>'
+      + '<td style="padding:5px"><button type="button" class="secondary" data-doc-borrar="' + escapeAttr(x.key) + '" style="font-size:11px">Borrar</button></td></tr>').join("") + '</table>';
+}
+document.getElementById("doc-archivo").addEventListener("change", async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  const titulo = document.getElementById("doc-titulo").value.trim();
+  if (!titulo) { alert("Escribe primero qué documento es (p. ej. «Conformidad calendario 2027»)."); return; }
+  const lab = document.getElementById("doc-subir-lab");
+  lab.firstChild.textContent = "Subiendo…";
+  const q = "titulo=" + encodeURIComponent(titulo) + "&empresa=" + encodeURIComponent(document.getElementById("doc-empresa").value) + "&trabajador=" + encodeURIComponent(document.getElementById("doc-trabajador").value.trim()) + "&nombre=" + encodeURIComponent(f.name) + "&usuario=" + encodeURIComponent(currentUser || "");
+  const r = await fetch("/api/personal/documentos?" + q, { method: "POST", headers: { "content-type": f.type || "application/octet-stream" }, body: f }).then(x => x.json()).catch(() => null);
+  lab.firstChild.textContent = "📎 Elegir archivo y subir";
+  if (!r || !r.ok) { alert((r && r.error) || "No se pudo subir. Inténtalo otra vez."); return; }
+  document.getElementById("doc-titulo").value = ""; document.getElementById("doc-trabajador").value = "";
+  await docCargar();
+});
+document.getElementById("doc-lista").addEventListener("click", async e => {
+  const el = e.target.closest("button[data-doc-borrar]");
+  if (!el) return;
+  if (el.dataset.armado !== "1") { el.dataset.armado = "1"; el.textContent = "¿Seguro? Pulsa otra vez"; return; }
+  el.disabled = true;
+  await fetch("/api/personal/documentos/borrar", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: el.dataset.docBorrar }) });
+  await docCargar();
+});
 // Fichajes (2026-12-02).
 let fichDatos = null, fichEste = null;
 const fichH = m => (m < 0 ? "-" : "") + Math.floor(Math.abs(m) / 60) + ":" + String(Math.round(Math.abs(m) % 60)).padStart(2, "0");
@@ -20901,6 +20945,48 @@ async function handleFetch(request, env) {
         return Response.json(r, { status: res.status, headers: cab });
       }
       return new Response("Not found", { status: 404 });
+    }
+    // Documentación firmada del personal (2026-12-09): R2 documentos-personal/, datos en customMetadata.
+    if (url.pathname === "/api/personal/documentos" && request.method === "GET") {
+      const lista = [];
+      let cursor;
+      do {
+        const r = await env.IMAGENES.list({ prefix: "documentos-personal/", include: ["customMetadata"], cursor });
+        r.objects.forEach((o) => {
+          const m = o.customMetadata || {}, dec = (v) => { try { return decodeURIComponent(v || ""); } catch (e) { return v || ""; } };
+          lista.push({ key: o.key, titulo: dec(m.titulo), empresa: dec(m.empresa), trabajador: dec(m.trabajador), nombre: dec(m.nombre), usuario: dec(m.usuario), subido: m.subido || o.uploaded.toISOString() });
+        });
+        cursor = r.truncated ? r.cursor : null;
+      } while (cursor);
+      lista.sort((a, b) => b.subido.localeCompare(a.subido));
+      return Response.json({ ok: true, documentos: lista });
+    }
+    if (url.pathname === "/api/personal/documentos" && request.method === "POST") {
+      const tipo = (request.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+      if (!/^image\//.test(tipo) && tipo !== "application/pdf") return Response.json({ ok: false, error: "Sube un PDF o una foto." }, { status: 400 });
+      const titulo = String(url.searchParams.get("titulo") || "").trim().slice(0, 150);
+      if (!titulo) return Response.json({ ok: false, error: "Falta el nombre del documento." }, { status: 400 });
+      const bytes = await request.arrayBuffer();
+      if (!bytes.byteLength || bytes.byteLength > 10 * 1024 * 1024) return Response.json({ ok: false, error: "El archivo es demasiado grande (máximo 10 MB)." }, { status: 400 });
+      const nombre = String(url.searchParams.get("nombre") || "documento").replace(/[^\wÀ-ÿ .()-]/g, "_").slice(0, 100);
+      const subido = new Date().toISOString();
+      const key = "documentos-personal/" + Date.now() + "-" + nombre;
+      const enc = (k, max) => encodeURIComponent(String(url.searchParams.get(k) || "").trim().slice(0, max));
+      await env.IMAGENES.put(key, bytes, { httpMetadata: { contentType: tipo }, customMetadata: { titulo: encodeURIComponent(titulo), empresa: enc("empresa", 80), trabajador: enc("trabajador", 150), usuario: enc("usuario", 60), nombre: encodeURIComponent(nombre), subido } });
+      return Response.json({ ok: true, key });
+    }
+    if (url.pathname === "/api/personal/documentos/ver" && request.method === "GET") {
+      const key = url.searchParams.get("key") || "";
+      if (!key.startsWith("documentos-personal/") || key.includes("..")) return new Response("No encontrado", { status: 404 });
+      const obj = await env.IMAGENES.get(key);
+      if (!obj) return new Response("No encontrado", { status: 404 });
+      return new Response(obj.body, { headers: { "content-type": (obj.httpMetadata && obj.httpMetadata.contentType) || "application/octet-stream", "content-disposition": "inline; filename*=UTF-8''" + encodeURIComponent(key.split("/").pop().replace(/^\d+-/, "")) } });
+    }
+    if (url.pathname === "/api/personal/documentos/borrar" && request.method === "POST") {
+      const { key } = await request.json().catch(() => ({}));
+      if (!key || !String(key).startsWith("documentos-personal/") || String(key).includes("..")) return Response.json({ ok: false, error: "No válido" }, { status: 400 });
+      await env.IMAGENES.delete(key);
+      return Response.json({ ok: true });
     }
     // Ver el justificante del médico (solo desde la app, con contraseña).
     if (url.pathname === "/api/vacaciones/justificante" && request.method === "GET") {
