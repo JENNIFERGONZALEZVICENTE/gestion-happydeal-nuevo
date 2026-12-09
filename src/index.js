@@ -4380,6 +4380,44 @@ function colchonesSeurDelPedido(order) {
   return backorders.filter(b => String(b.orderId) === String(order.id) && b.tipo === "colchon" && !b.reposicion && !b.gestoComercial
     && (b.estado === "listo-seur" || (b.estado === "cubierto" && String(b.id).endsWith("-cubierto"))));
 }
+// Cuarentena desde la pestaña de pedidos de cada plataforma (Jennifer,
+// 2026-12-09, Maison 10002421315-A). Es el MISMO campo que en Proveedores
+// (backorder.cuarentena): lo que se ponga aquí se ve allí y al revés, y en la
+// carga SEUR no sale en el fichero.
+const cuarentenaLineas = order => backorders.filter(b => String(b.orderId) === String(order.id) && (b.estado === "pendiente" || b.estado === "cubierto" || b.estado === "listo-seur") && !b.cancelado);
+function cuarentenaPedidoButton(order) {
+  if (order.cancelado) return "";
+  const ls = cuarentenaLineas(order);
+  if (!ls.length) return "";
+  const en = ls.find(b => b.cuarentena);
+  return en
+    ? \`<button type="button" class="reposicion-pedido-btn reposicion-pedido-btn-activa" style="background:#ea580c;color:#fff;border-color:#ea580c" data-cuarentena-order-id="\${escapeAttr(String(order.id))}" data-activo="0" title="\${escapeAttr("En cuarentena: " + (en.cuarentena.motivo || "") + ". Pulsa para que siga adelante")}">⏸ EN CUARENTENA</button>\`
+    : \`<button type="button" class="reposicion-pedido-btn" data-cuarentena-order-id="\${escapeAttr(String(order.id))}" data-activo="1" title="Poner en cuarentena: no se pide a fábrica ni sale en el fichero SEUR hasta que siga adelante (también se ve en Proveedores)">⏸ CUARENTENA</button>\`;
+}
+document.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-cuarentena-order-id]");
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const id = btn.dataset.cuarentenaOrderId;
+  const order = allOrders.find(o => String(o.id) === id) || Object.values(marketplaceOrdersByPlatform).flat().find(o => String(o.id) === id);
+  if (!order) return;
+  const ls = cuarentenaLineas(order);
+  let valor = null;
+  if (btn.dataset.activo === "1") {
+    const motivo = prompt("¿Por qué pasa a cuarentena " + refLabel(order) + "?", "El cliente avisa de que quizá cancela");
+    if (motivo === null) return;
+    valor = { motivo: motivo.trim() || "Cuarentena", usuario: currentUser || null };
+  } else if (!confirm("¿" + refLabel(order) + " sale de cuarentena? Sigue adelante normal: se podrá pedir a fábrica y saldrá en el fichero SEUR.")) return;
+  btn.disabled = true;
+  for (const b of ls) {
+    const res = await fetch("/api/inventario/pendientes/set-campo", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: b.id, cuarentena: valor }) });
+    if (!res.ok) { alert("No se ha podido guardar."); btn.disabled = false; return; }
+    b.cuarentena = valor ? { ...valor, desde: new Date().toISOString() } : null;
+  }
+  Object.keys(marketplaceOrdersByPlatform).forEach(p => { const v = document.getElementById("view-" + p); if (v && v.style.display === "block") renderMarketplace(p); });
+  try { render(currentFiltered()); } catch (err) {}
+});
 function noSalioButton(order) {
   if (order.agencia !== "SEUR" || order.shippingStatus === "fulfilled" || order.cancelado) return "";
   if (!colchonesSeurDelPedido(order).length) return "";
@@ -5139,7 +5177,7 @@ function render(orders) {
   const tbody = document.querySelector("#orders tbody");
   tbody.innerHTML = orders.map(o => {
     const baseCells = \`
-      <td class="bell-cell"><div class="iconos-pedido">\${reviewBell(o)}\${cancelButton(o)}\${sustituirPedidoButton(o)}\${reposicionButton(o)}\${gestoComercialButton(o)}\${juntarEnvioButton(o)}\${noSalioButton(o)}\${cancelarLineaButton(o)}\${cambiarMedidaButton(o)}\${cambiarColorButton(o)}\${revisionMontajeButton(o)}\${tareaPedidoButton(o)}\${casoPedidoButton(o)}</div></td>
+      <td class="bell-cell"><div class="iconos-pedido">\${reviewBell(o)}\${cancelButton(o)}\${sustituirPedidoButton(o)}\${reposicionButton(o)}\${gestoComercialButton(o)}\${juntarEnvioButton(o)}\${noSalioButton(o)}\${cancelarLineaButton(o)}\${cambiarMedidaButton(o)}\${cambiarColorButton(o)}\${revisionMontajeButton(o)}\${cuarentenaPedidoButton(o)}\${tareaPedidoButton(o)}\${casoPedidoButton(o)}</div></td>
       <td>BEZEN\${o.orderNumber}\${grupoEnvioTag(o)}\${casoTag(o)}</td>
       <td>\${formatOrderDate(o.orderDate)}</td>
       <td>\${o.name}</td>
@@ -13886,7 +13924,7 @@ function renderMarketplace(platformId) {
   }
   document.querySelector("#" + platformId + "-table tbody").innerHTML = filtered.map(o => \`
     <tr\${(o.cancelado || estadoSeguimientoEspecial(o.estado) === "CANCELADO") ? ' class="fila-cancelada"' : ""}>
-      <td class="bell-cell"><div class="iconos-pedido">\${reviewBell(o)}\${cancelButton(o)}\${sustituirPedidoButton(o)}\${reposicionButton(o)}\${gestoComercialButton(o)}\${noSalioButton(o)}\${cancelarLineaButton(o)}\${cambiarMedidaButton(o)}\${cambiarColorButton(o)}\${revisionMontajeButton(o)}\${tareaPedidoButton(o)}\${casoPedidoButton(o)}</div></td>
+      <td class="bell-cell"><div class="iconos-pedido">\${reviewBell(o)}\${cancelButton(o)}\${sustituirPedidoButton(o)}\${reposicionButton(o)}\${gestoComercialButton(o)}\${noSalioButton(o)}\${cancelarLineaButton(o)}\${cambiarMedidaButton(o)}\${cambiarColorButton(o)}\${revisionMontajeButton(o)}\${cuarentenaPedidoButton(o)}\${tareaPedidoButton(o)}\${casoPedidoButton(o)}</div></td>
       <td>\${o.orderRef}\${casoTag(o)}</td>
       <td>\${o.orderDate || ""}</td>
       <td>\${plazoEnvioCell(o)}</td>
@@ -16138,9 +16176,17 @@ function renderSeurCargas() {
       const cells = backorder && (backorder.gestoComercial || backorder.reposicion) ? seurBackorderRowCells(backorder) : seurOrderRowCells(o, refSuffix, backorder);
       const quitarLabel = backorder && backorder.gestoComercial ? "El gesto comercial no vino: quitar" : (backorder && backorder.reposicion ? "La reposición no vino: quitar" : "El colchón no vino: quitar");
       // Mover a cualquier día laborable (Jennifer, 2026-09-30).
-      const moverHtml = \`<div class="mover-seur"><input type="date" class="mover-seur-fecha" min="\${hoyMadrid()}" /><button type="button" class="secondary mover-seur-btn" data-order-id="\${backorderId ? "" : escapeAttr(String(o.id))}" data-backorder-id="\${backorderId ? escapeAttr(backorderId) : ""}">Mover a ese día</button></div>\`;
+      // Cuarentena desde la carga SEUR (Jennifer, 2026-12-09, Maison 10002421315-A:
+      // colchón de stock que nunca pasó por Proveedores). Sigue en la carga
+      // pero NO sale en el fichero hasta pulsar "Sigue adelante".
+      const bsCuar = backorderId ? (backorder ? [backorder] : []) : backorders.filter(b => String(b.orderId) === String(o.id) && (b.estado === "cubierto" || b.estado === "listo-seur") && !b.cargaId);
+      const enCuar = bsCuar.find(b => b.cuarentena);
+      const cuarHtml = !bsCuar.length ? "" : enCuar
+        ? \`<div class="cuarentena-tag" style="margin-top:4px">⏸ EN CUARENTENA\${enCuar.cuarentena.motivo ? ": " + escapeAttr(enCuar.cuarentena.motivo) : ""} · no sale en el fichero</div><button type="button" class="secondary cuarentena-seur-btn" data-ids="\${escapeAttr(bsCuar.map(b => b.id).join(","))}" data-activo="0" style="margin-top:4px;font-size:12px">▶ Sigue adelante</button>\`
+        : \`<button type="button" class="secondary cuarentena-seur-btn" data-ids="\${escapeAttr(bsCuar.map(b => b.id).join(","))}" data-activo="1" style="margin-top:4px;font-size:12px" title="Sigue en esta carga pero NO sale en el fichero SEUR hasta pulsar Sigue adelante">⏸ Cuarentena</button>\`;
+      const moverHtml = cuarHtml + \`<div class="mover-seur"><input type="date" class="mover-seur-fecha" min="\${hoyMadrid()}" /><button type="button" class="secondary mover-seur-btn" data-order-id="\${backorderId ? "" : escapeAttr(String(o.id))}" data-backorder-id="\${backorderId ? escapeAttr(backorderId) : ""}">Mover a ese día</button></div>\`;
       return \`
-      <tr\${o.cancelado ? ' class="fila-cancelada"' : ""}>
+      <tr\${o.cancelado ? ' class="fila-cancelada"' : enCuar ? ' class="fila-cuarentena"' : ""}>
         <td><input type="checkbox" class="sel-envio-seur" data-order-id="\${escapeAttr(String(o.id))}" />\${sinEtiqueta.has(String(o.id)) ? '<div class="badge" style="background:#fee2e2;color:#991b1b;margin-top:4px" title="Entró en la carga después de descargar el fichero SEUR">⚠ SIN ETIQUETA</div>' : ""}</td>
         \${cells}
         <td class="seur-envio-notas" data-carga-id="\${carga.id}" data-order-id="\${escapeAttr(String(o.id))}" data-suffix="\${escapeAttr(refSuffix || "")}" data-backorder="\${backorderId ? "1" : ""}"><span style="color:var(--muted);font-size:11px">…</span></td>
@@ -16203,6 +16249,25 @@ function renderSeurCargas() {
         body: JSON.stringify({ cargaId: carga.id }),
       });
       loadSeur();
+    });
+  });
+  document.querySelectorAll(".cuarentena-seur-btn").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const ids = btn.dataset.ids.split(",").filter(Boolean);
+      let valor = null;
+      if (btn.dataset.activo === "1") {
+        const motivo = prompt("¿Por qué pasa a cuarentena? Sigue en la carga pero NO sale en el fichero SEUR hasta pulsar «Sigue adelante».", "El cliente avisa de que quizá cancela");
+        if (motivo === null) return;
+        valor = { motivo: motivo.trim() || "Cuarentena" };
+      } else if (!confirm("¿Sale de cuarentena? Volverá a salir en el fichero SEUR de esta carga.")) return;
+      btn.disabled = true;
+      for (const id of ids) {
+        const res = await fetch("/api/inventario/pendientes/set-campo", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, cuarentena: valor }) });
+        if (!res.ok) { alert("No se ha podido guardar."); btn.disabled = false; return; }
+        const b = backorders.find(x => x.id === id);
+        if (b) b.cuarentena = valor ? { ...valor, desde: new Date().toISOString() } : null;
+      }
+      renderSeurCargas();
     });
   });
   document.querySelectorAll(".sacar-carga-seur-btn").forEach(btn => {
