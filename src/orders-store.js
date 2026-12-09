@@ -2250,6 +2250,27 @@ export class OrdersStore {
           if (!/^[a-f0-9]{64}$/.test(String(d.hash || ""))) return Response.json({ ok: false, error: "Datos no válidos." }, { status: 400 });
           if (!String(d.nombre || "").trim()) return Response.json({ ok: false, error: "Pon un nombre al ordenador (p. ej. «Ordenador Giselle»)." }, { status: 400 });
           lista.push({ id: crypto.randomUUID(), nombre: String(d.nombre).trim().slice(0, 60), hash: d.hash, activo: true, creado: new Date().toISOString(), creadoPor: d.usuario || null });
+        } else if (d.accion === "invitar") {
+          // Enlace de un solo uso (2026-12-09): se crea en la app y se abre en el
+          // ordenador del trabajador, sin entrar al programa desde allí.
+          if (!/^[a-f0-9]{32}$/.test(String(d.codigo || ""))) return Response.json({ ok: false, error: "Datos no válidos." }, { status: 400 });
+          if (!String(d.nombre || "").trim()) return Response.json({ ok: false, error: "Pon un nombre al ordenador (p. ej. «Ordenador Giselle»)." }, { status: 400 });
+          const inv = ((await this.state.storage.get("fichajesInvitaciones")) || []).filter((x) => !x.usado && x.caduca > new Date().toISOString());
+          inv.push({ codigo: d.codigo, nombre: String(d.nombre).trim().slice(0, 60), trabajadorToken: /^[a-f0-9]{24}$/.test(String(d.trabajadorToken || "")) ? d.trabajadorToken : null, caduca: new Date(Date.now() + 24 * 3600e3).toISOString(), creadoPor: d.usuario || null });
+          await this.state.storage.put("fichajesInvitaciones", inv);
+          return Response.json({ ok: true });
+        } else if (d.accion === "canjear") {
+          if (!/^[a-f0-9]{64}$/.test(String(d.hash || ""))) return Response.json({ ok: false, error: "Datos no válidos." }, { status: 400 });
+          const inv = (await this.state.storage.get("fichajesInvitaciones")) || [];
+          const i = inv.find((x) => x.codigo === d.codigo);
+          if (!i) return Response.json({ ok: false, error: "Este enlace no existe. Crea uno nuevo desde el programa." });
+          if (i.usado) return Response.json({ ok: false, error: "Este enlace ya se usó (" + i.nombre + "). Si hace falta, crea uno nuevo desde el programa." });
+          if (i.caduca < new Date().toISOString()) return Response.json({ ok: false, error: "Este enlace ha caducado (dura 24 horas). Crea uno nuevo desde el programa." });
+          i.usado = new Date().toISOString();
+          await this.state.storage.put("fichajesInvitaciones", inv);
+          lista.push({ id: crypto.randomUUID(), nombre: i.nombre, hash: d.hash, activo: true, creado: new Date().toISOString(), creadoPor: i.creadoPor, porEnlace: true });
+          await this.state.storage.put("fichajesEquipos", lista);
+          return Response.json({ ok: true, nombre: i.nombre, trabajadorToken: i.trabajadorToken });
         } else if (d.accion === "baja") {
           const e = lista.find((x) => x.id === d.id);
           if (e) { e.activo = false; e.baja = new Date().toISOString(); }

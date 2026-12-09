@@ -7387,13 +7387,26 @@ function fichPintar() {
       return '<tr style="border-top:1px solid #eef2f6' + (finde ? ";color:#94a3b8;background:#fafafa" : "") + '"><td style="padding:4px">' + DS[w] + " " + f.fecha.slice(8) + '</td><td style="padding:4px">' + fichHora(f.registros, "entrada") + '</td><td style="padding:4px">' + fichHora(f.registros, "salida-comida") + '</td><td style="padding:4px">' + fichHora(f.registros, "vuelta-comida") + '</td><td style="padding:4px">' + fichHora(f.registros, "salida") + '</td><td style="padding:4px">' + (f.minutos ? fichH(f.minutos) : "") + '</td><td style="padding:4px">' + (f.teoricos ? fichH(f.teoricos) : "") + '</td><td style="padding:4px;color:' + (dif < -5 ? "#b91c1c" : dif > 5 ? "#1d4ed8" : "inherit") + '">' + (f.minutos || f.teoricos ? fichH(dif) : "") + '</td><td style="padding:4px">' + f.notas.map(n => n.charAt(0) === "⚠" ? '<span style="color:#b91c1c;font-weight:600">' + escapeAttr(n) + '</span>' : escapeAttr(n)).join(" · ") + '</td></tr>'; }).join("")
     + '<tr style="border-top:2px solid #334155;font-weight:700"><td style="padding:4px" colspan="5">Total del mes</td><td style="padding:4px">' + fichH(t.resumen.minutos) + '</td><td style="padding:4px">' + fichH(t.resumen.teoricos) + '</td><td style="padding:4px">' + fichH(t.resumen.minutos - t.resumen.teoricos) + '</td><td style="padding:4px;font-weight:400;color:var(--muted)">* = corregido a petición del trabajador</td></tr></table>';
   document.getElementById("fich-equipos").innerHTML = (d.equipos.length ? '<table style="border-collapse:collapse;font-size:13px;margin-bottom:8px">' + d.equipos.map(e => '<tr style="border-top:1px solid #e5e7eb"><td style="padding:5px"><b>' + escapeAttr(e.nombre) + '</b>' + (fichEste && fichEste.id === e.id ? ' <span style="color:#15803d">(este ordenador)</span>' : "") + '</td><td style="padding:5px;color:var(--muted)">autorizado el ' + vacFc(e.creado.slice(0, 10)) + (e.ultimoUso ? " · último fichaje " + vacFc(e.ultimoUso.slice(0, 10)) : "") + '</td><td style="padding:5px"><button type="button" class="secondary" data-fich-baja="' + e.id + '" style="font-size:11px">Quitar</button></td></tr>').join("") + '</table>' : '<div style="color:var(--muted);font-size:13px;margin-bottom:8px">Todavía no hay ningún ordenador autorizado.</div>')
-    + (fichEste ? '<div style="font-size:13px;color:#15803d">✔ Este ordenador está autorizado (' + escapeAttr(fichEste.nombre) + ').</div>'
-      : '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input type="text" id="fich-eq-nombre" placeholder="Nombre (p. ej. Ordenador Giselle)" style="max-width:240px" /><button type="button" id="fich-autorizar">🖥 Autorizar este ordenador</button></div>');
+    + (fichEste ? '<div style="font-size:13px;color:#15803d;margin-bottom:6px">✔ Este ordenador está autorizado (' + escapeAttr(fichEste.nombre) + ').</div>' : "")
+    + '<div style="font-size:13px;margin:6px 0 4px"><b>Autorizar el ordenador de un trabajador</b> <span style="color:var(--muted)">(sin abrir el programa en su ordenador): crea el enlace aquí y ábrelo en SU ordenador. Sirve una sola vez y caduca en 24 horas.</span></div>'
+    + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="fich-eq-trab">' + ((vacDatos && vacDatos.trabajadores) || []).filter(t => t.activo && t.ficha).map(t => '<option value="' + escapeAttr(t.token) + '" data-nombre="' + escapeAttr(t.nombre) + '">' + escapeAttr(t.nombre) + '</option>').join("") + '<option value="">(sin trabajador)</option></select>'
+    + '<input type="text" id="fich-eq-nombre" placeholder="Nombre del ordenador (opcional)" style="max-width:240px" /><button type="button" id="fich-enlace">🔗 Crear enlace de autorización</button></div><div id="fich-enlace-res" style="margin-top:8px"></div>';
 }
 document.getElementById("view-vacaciones").addEventListener("click", async e => {
   const el = e.target.closest("button");
   if (!el) return;
-  if (el.id === "fich-autorizar") {
+  if (el.id === "fich-enlace") {
+    const sel = document.getElementById("fich-eq-trab"), opt = sel.options[sel.selectedIndex];
+    const nombre = document.getElementById("fich-eq-nombre").value.trim() || (opt && opt.value ? "Ordenador " + opt.dataset.nombre : "");
+    if (!nombre) { alert("Pon un nombre al ordenador, por ejemplo «Ordenador nave»."); return; }
+    el.disabled = true;
+    const r = await fetch("/api/vacaciones/equipo", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ accion: "enlace", nombre, trabajadorToken: sel.value || null, usuario: currentUser || null }) }).then(x => x.json()).catch(() => null);
+    el.disabled = false;
+    if (!r || !r.ok) { alert((r && r.error) || "No se pudo crear el enlace."); return; }
+    document.getElementById("fich-enlace-res").innerHTML = '<div style="border:1px solid #86efac;background:#f0fdf4;border-radius:10px;padding:10px 14px;max-width:760px;font-size:13px">Enlace para <b>' + escapeAttr(nombre) + '</b> (un solo uso, caduca en 24 h):<div style="margin:6px 0;word-break:break-all"><code>' + escapeAttr(r.enlace) + '</code></div>'
+      + '<button type="button" class="secondary" data-vac-copiar="' + escapeAttr(r.enlace) + '">📋 Copiar</button> <a class="btn-link" href="https://wa.me/?text=' + encodeURIComponent(r.enlace) + '" target="_blank" rel="noopener">WhatsApp</a>'
+      + '<div style="color:var(--muted);margin-top:6px">Ábrelo en el ordenador del trabajador (con el navegador que vaya a usar). Al abrirlo queda autorizado y le lleva a su página de fichar para guardarla en favoritos. No abras ahí el programa.</div></div>';
+  } else if (el.id === "fich-autorizar") {
     const nombre = document.getElementById("fich-eq-nombre").value.trim();
     if (!nombre) { alert("Pon un nombre al ordenador, por ejemplo «Ordenador Giselle»."); return; }
     el.disabled = true;
@@ -20860,6 +20873,19 @@ async function handleFetch(request, env) {
     // SOLO da acceso a pedir sus días (no a la app). Ver src/vacaciones.js.
     const mVac = url.pathname.match(/^\/vacaciones\/([a-f0-9]{24})$/);
     const mVacApi = url.pathname.match(/^\/api\/vac\/([a-f0-9]{24})(\/solicitar|\/cancelar|\/justificante|\/fichaje|\/fichar)?$/);
+    // Enlace de autorización de un solo uso (2026-12-09): autoriza el ordenador
+    // para fichar SIN entrar al programa (no pone la cookie de acceso).
+    const mAut = url.pathname.match(/^\/autorizar\/([a-f0-9]{32})$/);
+    if (mAut && request.method === "GET") {
+      const esc = (v) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      const pag = (titulo, texto, cookie) => new Response('<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Autorizar ordenador</title><style>body{font-family:system-ui,"Segoe UI",Arial,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#f1f5f9}div{background:#fff;padding:28px;border-radius:14px;max-width:420px;box-shadow:0 8px 30px #0002;text-align:center}h1{font-size:20px;color:' + (cookie ? "#15803d" : "#b91c1c") + '}a{display:inline-block;margin-top:8px;padding:10px 16px;background:#166534;color:#fff;border-radius:8px;text-decoration:none;font-weight:600}</style></head><body><div><h1>' + titulo + '</h1>' + texto + '</div></body></html>', { headers: Object.assign({ "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex, nofollow" }, cookie ? { "set-cookie": cookie } : {}) });
+      const stub = env.ORDERS_STORE.get(env.ORDERS_STORE.idFromName("shopify"));
+      const b = crypto.getRandomValues(new Uint8Array(24));
+      const tok = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+      const r = await stub.fetch("https://do/vacaciones/equipo", { method: "POST", body: JSON.stringify({ accion: "canjear", codigo: mAut[1], hash: await hashEquipo(tok) }) }).then((x) => x.json()).catch(() => null);
+      if (!r || !r.ok) return pag("✖ No se pudo autorizar", "<p>" + esc((r && r.error) || "Inténtalo otra vez.") + "</p>", null);
+      return pag("✔ Ordenador autorizado", "<p><b>" + esc(r.nombre) + "</b> ya puede fichar.</p>" + (r.trabajadorToken ? '<p>Pulsa el botón y guarda esa página en <b>favoritos</b>:</p><a href="/vacaciones/' + r.trabajadorToken + '">Ir a fichar</a>' : "<p>Ahora abre el enlace personal del trabajador y guárdalo en favoritos.</p>"), cookieEquipo(tok));
+    }
     // Fichajes (2026-12-02): solo desde ordenadores autorizados (cookie hd_equipo).
     if (mVacApi && (mVacApi[2] === "/fichaje" || mVacApi[2] === "/fichar")) {
       const stub = env.ORDERS_STORE.get(env.ORDERS_STORE.idFromName("shopify"));
@@ -21023,6 +21049,12 @@ async function handleFetch(request, env) {
         const tok = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
         const r = await stub.fetch("https://do/vacaciones/equipo", { method: "POST", body: JSON.stringify({ accion: "alta", nombre: d.nombre, usuario: d.usuario, hash: await hashEquipo(tok) }) }).then((x) => x.json());
         return Response.json(r, { headers: r.ok ? { "set-cookie": cookieEquipo(tok) } : {} });
+      }
+      if (d.accion === "enlace") {
+        const b = crypto.getRandomValues(new Uint8Array(16));
+        const codigo = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+        const r = await stub.fetch("https://do/vacaciones/equipo", { method: "POST", body: JSON.stringify({ accion: "invitar", codigo, nombre: d.nombre, trabajadorToken: d.trabajadorToken, usuario: d.usuario }) }).then((x) => x.json());
+        return Response.json(r.ok ? { ok: true, enlace: url.origin + "/autorizar/" + codigo } : r);
       }
       const r = await stub.fetch("https://do/vacaciones/equipo", { method: "POST", body: JSON.stringify({ accion: "baja", id: d.id }) }).then((x) => x.json());
       return Response.json(r);
@@ -22767,7 +22799,7 @@ async function imagenesRoute(url, request, env) {
 const RUTAS_PUBLICAS = [
   /^\/p\/[a-z0-9]{16,40}$/, /^\/presupuesto-logo\.png$/,
   /^\/vacaciones\/[a-f0-9]{24}$/, /^\/api\/vac\/[a-f0-9]{24}(\/solicitar|\/cancelar|\/justificante|\/fichaje|\/fichar)?$/,
-  /^\/webhooks\/shopify\/orders$/, /^\/favicon\.ico$/,
+  /^\/webhooks\/shopify\/orders$/, /^\/favicon\.ico$/, /^\/autorizar\/[a-f0-9]{32}$/,
   // El móvil pide el manifiesto y los iconos sin la cookie de acceso.
   /^\/app-manifest\.json$/, /^\/app-icono-(192|512)\.png$/, /^\/fotos-seur\/(manifest\.json|icono-(192|512)\.png)$/,
 ];
