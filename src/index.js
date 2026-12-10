@@ -11,6 +11,7 @@ import { paginaVacaciones, paginaVacNoDisponible, fechaCorta as fechaVac, VAC_AV
 import { TIPOS_FICHAJE, hashEquipo, tokenEquipoDeCookie, cookieEquipo } from "./fichajes.js";
 import { rutasFotosSeur, limpiarFotosSeur } from "./fotos-seur.js";
 import { APP_ICONO_192, APP_ICONO_512 } from "./app-icono.js";
+import { cuentaAtrasGif } from "./countdown-gif.js";
 
 // Interruptor de Fase 2 de cada "marketplace" (Carrefour, Jennifer,
 // 2026-09-17, activado parcialmente 2026-09-19; generalizado el mismo día
@@ -22935,6 +22936,9 @@ async function controlAcceso(request, env) {
 
 export default {
   async fetch(request, env) {
+    // Cuenta atrás de los emails (pública, imagen sin datos; Jennifer, 2026-12-10).
+    const urlCuenta = new URL(request.url);
+    if (request.method === "GET" && /^\/cuenta-atras\/[\w-]+\.gif$/.test(urlCuenta.pathname)) return cuentaAtrasGif(urlCuenta);
     const bloqueo = await controlAcceso(request, env);
     if (bloqueo) {
       const h = new Headers(bloqueo.headers);
