@@ -3441,7 +3441,14 @@ export class InventoryStore {
         exceptionFurniture: false,
         noStock: false,
       };
-      entry.title = sp.title;
+      // Título INTERNO congelado (Jennifer, 2026-12-10: cambio de títulos de la
+      // web para SEO). Las recetas de Polival, cabeceros, etc. leen palabras
+      // del título ("gama colores natural", "alta capacidad y resistencia"…),
+      // así que un producto que ya existe conserva su título de siempre y el
+      // de la web va aparte en tituloWeb. Solo los productos nuevos toman el
+      // título de Shopify.
+      if (!existing || !entry.title) entry.title = sp.title;
+      entry.tituloWeb = sp.title;
       entry.product_type = sp.product_type;
       // Si Jennifer ha corregido el SKU a mano (la detección automática por
       // prefijo común falla con pocas variantes o SKU irregulares), no lo
@@ -6118,7 +6125,7 @@ export class InventoryStore {
         if ((p.tallas || []).some((x) => String(x).toUpperCase() === t) && (!mejor || pre.length > mejor.pre.length)) mejor = { pre, stockModel: p.stockModel, talla: t };
       }
       if (mejor) return mejor;
-      const p = products.find((x) => norm(x.title) === norm(producto));
+      const p = products.find((x) => norm(x.title) === norm(producto) || (x.tituloWeb && norm(x.tituloWeb) === norm(producto)));
       // Cabeceros: "Cama 90 – Medida final 100cm / Beige" → talla "90".
       if (p && p.product_type === "Cabecero") {
         const mc = /cama\s*(\d{2,3})/i.exec(variante || "");
@@ -6210,7 +6217,7 @@ export class InventoryStore {
       if (!sm) {
         // Cabeceros ("Cama 90 – Medida final 100cm / Beige") y almohadas
         // ("67,5"), que el cruce de tarifas no reconoce.
-        const p = activosTodos.find((x) => ["Cabecero", "Almohada"].includes(x.product_type) && norm(x.title) === norm(f.producto));
+        const p = activosTodos.find((x) => ["Cabecero", "Almohada"].includes(x.product_type) && (norm(x.title) === norm(f.producto) || (x.tituloWeb && norm(x.tituloWeb) === norm(f.producto))));
         if (!p) continue;
         sm = p.stockModel;
         if (p.product_type === "Cabecero") {
