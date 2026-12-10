@@ -21521,6 +21521,12 @@ async function handleFetch(request, env) {
       if (inv.cambios.length || !order.inventoryProcessed) {
         await ordersStub.fetch("https://do/orders/cambio-medida", { method: "POST", body: JSON.stringify({ orderId: order.id, de: deReal, a, usuario }) });
       }
+      // Sin stock en la medida nueva y nada más listo: sale de la carga de
+      // SEUR como un "no salió" (Jennifer, 2026-12-10, MDM 10002421315-A).
+      if (inv.sinStock && !inv.quedanEnCarga && order.agencia === "SEUR" && order.cargaId) {
+        await ordersStub.fetch("https://do/orders/no-salio-seur", { method: "POST", body: JSON.stringify({ orderId: order.id }) });
+        inv.avisos.push("Sale de la carga de SEUR: en " + a + " no hay stock. Volverá a una carga cuando llegue del proveedor.");
+      }
       return Response.json({ ok: true, cambios: inv.cambios, avisos: inv.avisos, a, sinTramitar: !order.inventoryProcessed });
     }
     // Cambiar el color de la tapicería (Jennifer, 2026-10-20).

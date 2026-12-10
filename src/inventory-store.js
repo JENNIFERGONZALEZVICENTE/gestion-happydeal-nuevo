@@ -4738,6 +4738,7 @@ export class InventoryStore {
     const fecha = new Date().toISOString();
     const cambios = [];
     const avisos = [];
+    let sinStock = false;
     const mover = async (b, talla, campo, delta) => {
       if (!delta) return;
       const key = stockKey(b.stockModel, talla);
@@ -4767,6 +4768,7 @@ export class InventoryStore {
           b.estado = "pendiente";
           b.recibidoFabrica = false;
           b.reservaEnviada = null;
+          sinStock = true;
           await mover(b, a, "vendidoPendiente", b.cantidad);
           avisos.push(nombre + ": salía del stock en " + de + " (vuelve al stock). En " + a + " NO hay stock: queda pendiente de pedir a " + (b.proveedor || "su proveedor") + ".");
         }
@@ -4830,7 +4832,10 @@ export class InventoryStore {
     }
     await this.state.storage.put("stock", stock);
     await this.state.storage.put("backorders", backorders);
-    return Response.json({ ok: true, cambios, avisos });
+    // ¿Le queda algo listo para SEUR? (Jennifer, 2026-12-10, MDM
+    // 10002421315-A: cambio 105→135 sin stock y seguía en la carga del día).
+    const quedanEnCarga = delPedido.some((b) => b.estado === "listo-seur" || (b.estado === "cubierto" && String(b.id).endsWith("-cubierto")));
+    return Response.json({ ok: true, cambios, avisos, sinStock, quedanEnCarga });
   }
 
   // Cambiar el color de la tapicería (Jennifer, 2026-10-20): el cliente ya
